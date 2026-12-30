@@ -228,6 +228,14 @@ function clip(c, S, L, k, hits) {
       c.lineTo(x1, iy + ih);
     }
     c.fill();
+  } else if (t.kind === 'shot') {
+    // the words, as many as fit
+    c.save();
+    c.beginPath();
+    c.rect(x0, iy, x1 - x0, ih);
+    c.clip();
+    txt(c, k.name, x0 + 4, iy + ih / 2, '#fff', F(Math.min(11, ih * 0.6), 600), 'left');
+    c.restore();
   } else if (t.kind === 'tex') {
     c.fillStyle = hex(t.color, 0.5);
     for (let x = Math.max(x0, L.gx); x < Math.min(x1, L.gx + L.gw); x += 3) {
@@ -282,7 +290,7 @@ function clip(c, S, L, k, hits) {
     const nm =
       t.kind === 'fx'
         ? { hit: 'Hit', impact: 'Hit', whoosh: 'Whoosh', sweep: 'Guzheng sweep', fall: 'Fall' }[k.fx] || 'Riser'
-        : t.kind === 'audio' || t.kind === 'tex'
+        : t.kind === 'audio' || t.kind === 'tex' || t.kind === 'shot'
           ? t.name
           : `${t.name} · ${p.pats[k.pat]?.name || ''}${k.band != null && !k.real ? ' · your notes' : ''}`;
     txt(c, nm, Math.max(X, L.gx) + 4, y + hd / 2 + 0.5, '#12171a', F(8.5, 650), 'left', W - 8);
@@ -307,7 +315,17 @@ function clip(c, S, L, k, hits) {
   rr(c, X + 0.5, y + 0.5, W - 2, h - 1, 3);
   c.stroke();
   c.restore();
-  hits?.push({ x: Math.max(X, L.gx), y, w: Math.min(x1, L.gx + L.gw) - Math.max(X, L.gx), h, k: 'clip', id: k.id, x0, x1 });
+  hits?.push({
+    x: Math.max(X, L.gx),
+    y,
+    w: Math.min(x1, L.gx + L.gw) - Math.max(X, L.gx),
+    h,
+    k: 'clip',
+    id: k.id,
+    x0,
+    x1,
+    tip: k.shot ? k.name : null,
+  });
 }
 
 export function paint(c, S, L, hits) {

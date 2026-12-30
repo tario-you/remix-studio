@@ -45,6 +45,7 @@ Then you change what you want and press **Export MP4**. The video is the studio 
 | Edit a note in a part | That section switches from the recording to a recorded piano, guitar, strings or bass playing your notes. **Real instruments** switches all of them |
 | Drag a sung note up or down | Change what the singer sings there. Right-click silences it |
 | Scroll over the piano roll | Move around. With Cmd or Ctrl, zoom |
+| **DJ clips** | Your own folder of shouts and hooks. Play one, search the words, then press Add or drag it onto the timeline |
 | Drag a clip, or its edge | Move it, or make it longer or shorter |
 | Shift-drag a clip | Copy it |
 | S | Split the selected clip at the playhead |
@@ -53,6 +54,16 @@ Then you change what you want and press **Export MP4**. The video is the studio 
 | Shift-drag on the ruler | Mark a loop |
 | Cmd or Ctrl + scroll | Zoom |
 | Cmd or Ctrl + Z | Undo |
+
+## DJ clips
+
+The page reads `songs/_clips/`, which stays on your computer. Put each clip there as `<id>.flac` and list it in `songs/_clips/hunt.json`:
+
+```json
+[{ "id": "hands-up", "text": "Put your hands up", "zh": "举起双手", "kind": "hype", "from": "Artist, Song, Year", "sec": 1.8 }]
+```
+
+`kind` is `hype`, `hook`, `mc`, `tag` or `shot`.
 
 ## Remix with an AI agent
 

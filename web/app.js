@@ -185,6 +185,8 @@ const retune = () => {
   }, 350); // several quick clicks make one change
 };
 const touched = (hard = true) => {
+  // a DJ clip lasts as long as it was said, whatever the tempo
+  for (const c of S.p.clips) if (c.shot && c.sec) c.len = c.sec / barSec(S.p);
   if (S.demo) hush();
   dirty = true;
   save();
@@ -227,6 +229,8 @@ const pickPats = () => {
 const newId = () => `u${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`;
 
 async function open(song) {
+  await loadShots();
+  S.side ??= shots.all.length ? 'clips' : 'sounds';
   player?.stop();
   id = song;
   const b = `songs/${id}`;
@@ -586,12 +590,142 @@ const example = (row, fn) => async () => {
   await fn(p, x);
   return p;
 };
+// ---- DJ clips: the shouts and hooks in songs/_clips, one row each
+const KINDS = [
+  ['', 'All'],
+  ['hype', 'Hype'],
+  ['hook', 'Hooks'],
+  ['mc', 'MC 喊麦'],
+  ['tag', 'Tags'],
+  ['shot', 'One-shots'],
+];
+const shots = { all: [], q: '', kind: '', pad: null, on: null };
+const mk = (t, c, x) => {
+  const e = document.createElement(t);
+  if (c) e.className = c;
+  if (x != null) e.textContent = x;
+  return e;
+};
+const loadShots = async () => {
+  const r = await fetch('/songs/_clips/hunt.json', { cache: 'no-store' }).catch(() => null);
+  if (!r?.ok) return;
+  const l = await r.json().catch(() => null); // caught half written: the next look gets it
+  if (!l || JSON.stringify(l) === JSON.stringify(shots.all)) return;
+  shots.all = l;
+  if (S.side === 'clips') list();
+};
+const sides = (el) => {
+  const w = el('div', 'sides');
+  for (const [k, l] of [
+    ['clips', 'DJ clips'],
+    ['sounds', 'Sounds and effects'],
+  ]) {
+    const b = el('button', (S.side || 'sounds') === k ? 'on' : '', l);
+    b.dataset.k = `side${k}`;
+    b.onclick = () => {
+      S.side = k;
+      $('#sounds').scrollTop = 0;
+      list();
+    };
+    w.append(b);
+  }
+  return w;
+};
+const hearShot = (a) => {
+  const same = shots.on === a.id;
+  shots.pad?.pause();
+  shots.on = null;
+  if (!same) {
+    // on top of the song if it is playing, like a DJ hitting a pad
+    const x = (shots.pad = new Audio(`/songs/_clips/${a.id}.flac`));
+    x.volume = silent ? 0 : 1;
+    shots.on = a.id;
+    x.onended = x.onerror = () => {
+      if (shots.pad === x) ((shots.on = null), shotRows());
+    };
+    x.play().catch(() => {});
+  }
+  shotRows();
+};
+const putShot = (a, at) =>
+  mutate(() => {
+    const bs = barSec(S.p),
+      k = {
+        id: newId(),
+        tr: 'shout',
+        at: Math.max(S.p.from, at),
+        len: a.sec / bs,
+        sec: a.sec,
+        all: a.sec,
+        shot: a.id,
+        name: a.text,
+      };
+    S.p.clips.push(k);
+    Object.assign(S.p.tracks.shout, { hide: false, mute: false });
+    S.sel = k.id;
+    S.track = 'shout';
+    grow();
+    size();
+  });
+const shotRows = () => {
+  const w = $('#shots');
+  if (!w) return;
+  const q = shots.q.toLowerCase().trim(),
+    l = shots.all.filter(
+      (a) =>
+        (!shots.kind || a.kind === shots.kind) && (!q || `${a.text} ${a.zh || ''} ${a.from || ''}`.toLowerCase().includes(q)),
+    );
+  w.replaceChildren(
+    ...l.map((a) => {
+      const on = shots.on === a.id,
+        r = mk('div', on ? 'r on' : 'r'),
+        h = mk('button', on ? 'hear on' : 'hear', on ? 'Stop' : 'Play'),
+        t = mk('div', 't'),
+        u = mk('button', 'use', 'Add');
+      h.dataset.i = on ? '■' : '▶';
+      h.setAttribute('aria-label', `${on ? 'Stop' : 'Hear'} ${a.text}`);
+      h.onclick = () => hearShot(a);
+      t.append(mk('b', '', a.text), mk('p', '', [a.zh, a.from].filter(Boolean).join(' · ')));
+      u.setAttribute('aria-label', `Add ${a.text} at the playhead`);
+      u.onclick = () => putShot(a, Math.round(player.bar() * 4) / 4);
+      r.draggable = true;
+      r.ondragstart = (e) => e.dataTransfer.setData('text/x-clip', a.id);
+      r.append(h, t, u);
+      return r;
+    }),
+    ...(l.length ? [] : [mk('p', 'lead', shots.all.length ? 'Nothing matches.' : 'No clips yet.')]),
+  );
+};
+const clipList = (n) => {
+  if (!$('#shots')) {
+    const q = mk('input', 'find'),
+      c = mk('div', 'kinds');
+    Object.assign(q, { type: 'search', placeholder: 'Search the words or the song', value: shots.q });
+    q.setAttribute('aria-label', 'Search DJ clips');
+    q.oninput = () => ((shots.q = q.value), shotRows());
+    const w = mk('div');
+    w.id = 'shots';
+    n.replaceChildren(mk('div'), q, c, w);
+  }
+  n.children[0].replaceWith(sides(mk));
+  n.children[2].replaceChildren(
+    ...KINDS.map(([k, l]) => {
+      const m = shots.all.filter((a) => !k || a.kind === k).length,
+        b = mk('button', shots.kind === k ? 'on' : '', `${l} ${m}`);
+      b.onclick = () => ((shots.kind = k), clipList(n));
+      return b;
+    }),
+  );
+  shotRows();
+};
+setInterval(() => document.visibilityState === 'visible' && S.side === 'clips' && loadShots(), 15000);
 function list() {
   const n = $('#sounds');
   if (!S.p || n.contains(document.activeElement?.matches?.('input[type=range]:active') ? document.activeElement : null)) return;
   const p = S.p,
     keep = n.scrollTop,
     focus = document.activeElement?.dataset?.k;
+  if (S.side === 'clips') return clipList(n);
   const el = (t, c, x) => {
     const e = document.createElement(t);
     if (c) e.className = c;
@@ -821,6 +955,7 @@ function list() {
   );
   if (!p.tracks.line.hide) adjust.push(row('Low note volume', '', slider('Low note volume', p.tracks.line, 'vol', -36, 6)));
   n.replaceChildren(
+    sides(el),
     ...adjust,
     el('h2', '', 'Pick the feel'),
     ...FEELS.map((f) => {
@@ -828,7 +963,11 @@ function list() {
       u.setAttribute('aria-label', `Use ${f.name}`);
       u.onclick = () => {
         mark();
+        const said = S.p.clips.filter((c) => c.shot),
+          at = S.p.tracks.shout;
         S.p = fresh(f.id, S.p);
+        S.p.clips.push(...said); // his DJ clips stay when the feel changes
+        if (at) S.p.tracks.shout = at;
         S.sel = null;
         pickPats();
         player.pos = S.p.from;
@@ -1170,13 +1309,15 @@ const down = {
         if (ed === 'm') k.at = Math.max(S.p.from, o.at + snap(d, m));
         else if (ed === 'r') {
           k.len = Math.max(0.25, o.len + snap(d, m));
+          if (k.shot) k.sec = Math.min(k.len * barSec(S.p), k.all - (k.src || 0) * barSec(S.p));
           if (o.src != null && !o.pat) k.len = Math.min(k.len, max - o.src);
         } else {
           let s = clamp(snap(d, m), o.src != null ? -o.src : -o.at, o.len - 0.25);
           if (o.at + s < S.p.from) s = S.p.from - o.at;
           k.at = o.at + s;
           k.len = o.len - s;
-          if (o.src != null || o.pat) k.src = (o.src || 0) + s;
+          if (o.src != null || o.pat || o.shot) k.src = Math.max(0, (o.src || 0) + s);
+          if (k.shot) k.sec = k.len * barSec(S.p);
         }
         dirty = true;
       },
@@ -1349,7 +1490,7 @@ cv.addEventListener('dblclick', (e) => {
   const h = at(e);
   if (h?.k !== 'grid') return;
   const t = rows(S.p)[Math.floor((e.offsetY - L.gy) / L.rowH)];
-  if (!t || t.kind === 'fx') return;
+  if (!t || t.kind === 'fx' || t.kind === 'shot') return;
   const b = Math.floor(barAt(S, L, e.offsetX));
   mutate(() => {
     const near = S.p.clips.filter((c) => c.tr === t.id).sort((x, y) => Math.abs(x.at - b) - Math.abs(y.at - b))[0],
@@ -1440,7 +1581,8 @@ addEventListener('keydown', (e) => {
     if (b > k.at && b < k.at + k.len)
       mutate(() => {
         const n = { ...k, id: newId(), at: b, len: k.at + k.len - b, fi: 0 };
-        if (k.src != null || k.pat) n.src = (k.src || 0) + b - k.at;
+        if (k.src != null || k.pat || k.shot) n.src = (k.src || 0) + b - k.at;
+        if (k.shot) ((n.sec = n.len * barSec(S.p)), (k.sec = (b - k.at) * barSec(S.p)));
         if (k.rev) {
           n.src = k.src;
           k.src += n.len;
@@ -1460,8 +1602,10 @@ $('#file').onchange = (e) => {
 addEventListener('dragover', (e) => e.preventDefault());
 addEventListener('drop', (e) => {
   e.preventDefault();
-  const f = e.dataTransfer.files[0];
-  if (f) addSong(f);
+  const f = e.dataTransfer.files[0],
+    a = shots.all.find((x) => x.id === e.dataTransfer.getData('text/x-clip'));
+  if (a && e.target === cv) putShot(a, Math.round(barAt(S, L, e.offsetX) * 4) / 4);
+  else if (f) addSong(f);
 });
 addEventListener('resize', size);
 size();
@@ -1518,6 +1662,8 @@ window.studio = {
   sounds: [...DJ, ...SOUNDS, ...MORE],
   S,
   exportMp4,
+  shots,
+  loadShots,
   render: (o) => renderMix(o || S.p, S.song, player.A),
   get player() {
     return player;

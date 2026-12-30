@@ -101,6 +101,56 @@
         line-height: 1.35;
         font-size: 12px;
       }
+      #sounds .sides,
+      #sounds .kinds {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+      #sounds .sides {
+        margin-bottom: 14px;
+        background: #1b2227;
+        border-radius: 7px;
+        padding: 3px;
+      }
+      #sounds .sides button,
+      #sounds .kinds button {
+        border: 0;
+        border-radius: 5px;
+        font: inherit;
+        color: #d5dde2;
+        background: none;
+        cursor: pointer;
+        padding: 7px 10px;
+      }
+      #sounds .sides button {
+        flex: 1;
+        font-weight: 650;
+      }
+      #sounds .kinds button {
+        background: #37424a;
+        padding: 5px 9px;
+        font-size: 12px;
+      }
+      #sounds .sides button.on,
+      #sounds .kinds button.on {
+        background: #ff9d3c;
+        color: #161b1f;
+      }
+      #sounds .find {
+        width: 100%;
+        box-sizing: border-box;
+        margin-bottom: 8px;
+        padding: 8px 10px;
+        border: 0;
+        border-radius: 6px;
+        background: #161b1f;
+        color: inherit;
+        font: inherit;
+      }
+      #shots .r {
+        cursor: grab;
+      }
       #sounds .r {
         display: flex;
         flex-wrap: wrap;

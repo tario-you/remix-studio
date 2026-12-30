@@ -423,6 +423,7 @@ export function build(song, pk, plan = autoPlan(song)) {
       kit: tr(-7, 0.12, 0, 0.88, 25, 0, true),
       fx: tr(-10, 0.25, 0, 0.9, 30, 0, true),
       vinyl: tr(0, 0, 0, 0.9, 60, 0, true),
+      shout: tr(0, 0, 0, 1, 80, 0, true),
     },
     master: { vol: -2, room: 0.33, warm: 0.15, thin: 0, wobble: 0.12, echo: 0.67, grit: 0, crush: 0 },
   };

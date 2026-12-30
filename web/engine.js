@@ -28,6 +28,7 @@ export const TRACKS = [
   ['kit', 'Beat', 'steps', '#d98fa5'],
   ['fx', 'Riser + hit', 'fx', '#58c4e8'],
   ['vinyl', 'Vinyl', 'tex', '#a39a8a'],
+  ['shout', 'DJ clips', 'shot', '#ff6f9f'], // shouts and hooks from the clips folder, each played once
 ].map(([id, name, kind, color], i) => ({
   i,
   id,
@@ -248,10 +249,11 @@ export class Assets {
       .filter((k) => !p.tracks[k].hide)
       .flatMap((k) => this.meta[PLAYS[k][0]].map((n) => PLAYS[k][0] + n[0]));
     if (!p.tracks.fx.hide) want.push(...p.clips.filter((c) => this.meta.fx[c.fx]).map((c) => c.fx));
+    if (!p.tracks.shout?.hide) want.push(...p.clips.filter((c) => c.shot).map((c) => `shot/${c.shot}`));
     await Promise.all(
       [...new Set(want)].map(async (n) => {
         if (this.smp[n]) return;
-        const r = await fetch(`/kit/${n}.flac`);
+        const r = await fetch(n.startsWith('shot/') ? `/songs/_clips/${n.slice(5)}.flac` : `/kit/${n}.flac`);
         if (!r.ok) throw new Error(`Could not read ${n}`);
         this.smp[n] = await new OfflineAudioContext(2, 1, SR).decodeAudioData(await r.arrayBuffer());
       }),
@@ -688,6 +690,22 @@ export class Graph {
           this._keep(n, g);
           n.start(Math.max(now, at(s)), (s - k.at) * bs);
         } else this.rise(p, song, k, Math.max(now, at(s)), at(e), (s - k.at) / k.len);
+        continue;
+      }
+      if (t.kind === 'shot') {
+        const b = this.A.smp[`shot/${k.shot}`];
+        if (!starts || !b) continue;
+        const v = db(k.gain || 0),
+          t0 = Math.max(now, at(s)),
+          t1 = at(e),
+          g = new GainNode(c, { gain: v }),
+          n = new AudioBufferSourceNode(c, { buffer: b });
+        g.gain.setValueAtTime(v, Math.max(t0, t1 - 0.012));
+        g.gain.linearRampToValueAtTime(0, t1);
+        n.connect(g).connect(this.S.shout.in);
+        this._keep(n, g);
+        n.start(t0, ((k.src || 0) + s - k.at) * bs);
+        n.stop(t1 + 0.01);
         continue;
       }
       const au = recorded(k);
