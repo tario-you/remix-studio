@@ -1,4 +1,4 @@
-import { linked } from './engine.js';
+import { linked, AS_NOTES } from './engine.js';
 // Turns a prepared song into a layered, slowed project. build(song, vocalPeaks, plan?) -> project
 const seqId = () => {
   let n = 0;
@@ -50,6 +50,7 @@ export function autoPlan(song) {
   if (o + 2 < song.bars) S.push({ name: 'Outro', kind: 'outro', src: o, len: Math.min(4, song.bars - o) });
   return S.filter((s) => s.len > 0);
 }
+const LOUD = { piano: 18, guitar: 12, other: 21, bass: 23 }; // dB from a real part's level to the same level as notes
 export function build(song, pk, plan = autoPlan(song)) {
   const id = seqId(),
     clips = [],
@@ -242,6 +243,11 @@ export function build(song, pk, plan = autoPlan(song)) {
       shaker: S16('----------------'),
     },
   };
+  // as loud as the real part is in this song
+  const part = (st) => {
+    const e = E[st].filter((v) => v > -36);
+    return e.length ? Math.max(-24, Math.min(6, Math.round(e.reduce((a, v) => a + v, 0) / e.length + LOUD[st]))) : -6;
+  };
   let from = 1;
   const total = plan.reduce((a, s) => a + s.len, 0) + 1;
   plan.forEach((s, i) => {
@@ -284,6 +290,23 @@ export function build(song, pk, plan = autoPlan(song)) {
         src: band + x,
         ...(s.kind === 'breather' ? { fo: 0.25 } : {}),
         ...(s.level ? { gain: s.level } : {}),
+        ...(s.kind === 'outro' ? { fo: Math.min(3, s.len) } : {}),
+      });
+    }
+    for (const [st, tr] of Object.entries(AS_NOTES)) {
+      // the same part as notes
+      const l = (song.notes?.[st] || [])
+        .filter((n) => n[0] >= band - 1e-6 && n[0] < band + s.len - 1e-6)
+        .map(([t, d, m, v]) => [t - band, Math.min(d, band + s.len - t), m, v]);
+      if (l.length < 3 || (s.kind === 'breather' && st !== 'other' && st !== 'piano')) continue;
+      const k = `${tr}-${s.name}`.toLowerCase().replace(/\s+/g, '-');
+      pats[k] = { name: s.name, tr, kind: 'notes', len: s.len, notes: l };
+      add(tr, b, s.len, {
+        pat: k,
+        src: 0,
+        real: true, // plays the recording until one of its notes is edited
+        band,
+        gain: part(st),
         ...(s.kind === 'outro' ? { fo: Math.min(3, s.len) } : {}),
       });
     }
@@ -379,6 +402,10 @@ export function build(song, pk, plan = autoPlan(song)) {
       harmony: tr(-7, 0.3, 0, 0.9, 200, 0.25, true),
       ghost: tr(-6, 0.6, 0.2, 0.75, 320, 0, true),
       chops: tr(-8, 0.45, 0.4, 0.85, 260, 0, true),
+      keys: tr(0, 0, 0, 1, 0, 0, true),
+      gtr: tr(0, 0, 0, 1, 0, 0, true),
+      oth: tr(0, 0, 0, 1, 0, 0, true),
+      ebass: tr(0, 0, 0, 1, 0, 0, true),
       piano: tr(0, 0.25, 0, 0.92, 45),
       guitar: tr(-6, 0.25, 0, 0.87, 140, 0.18),
       other: tr(-9, 0.25, 0, 0.86, 150),
@@ -403,7 +430,7 @@ export function build(song, pk, plan = autoPlan(song)) {
 
 // places to start from. `plans` is the song's own plan.json, when it has one
 export const FEELS = [
-  { id: 'real', name: 'The real song, slowed', why: 'Its own music, played slower like a record. No drums. Nothing added.' },
+  { id: 'real', name: 'The real song, slowed', why: 'Its own music, no drums. Edit a note and an instrument plays that part.' },
   { id: 'one', name: 'Voice + one low note', why: 'Just the voice, slowed, over one soft held note at a time.' },
   { id: 'dj', name: 'DJ style, no drums', why: 'Held synth, strings and bass that dip on each beat.' },
   { id: 'kick', name: 'DJ style with the kick', why: 'The same, plus the kick Douyin remixes use.' },
@@ -499,7 +526,13 @@ export function feel(id, song, pk, plans, keep) {
   for (const k in t) show(k, false);
   p.clips = p.clips.filter((c) => c.tr !== 'fx');
   show('vocals', true);
-  if (id === 'real')
+  if (id === 'real' && song.notes)
+    for (const k of Object.values(AS_NOTES))
+      show(
+        k,
+        p.clips.some((c) => c.tr === k),
+      );
+  else if (id === 'real')
     for (const k of ['piano', 'guitar', 'other', 'bass'])
       (show(k, true), Object.assign(t[k], { vol: 0, pan: 0, rev: 0, dly: 0, lp: 1, hp: 0 }));
   else show(id === 'one' ? 'line' : 'strings', true);

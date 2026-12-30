@@ -1,6 +1,6 @@
-import { TRACKS, T, SR, FPS, Assets, Player, renderMix, barSec, variant, linked } from './engine.js';
+import { TRACKS, T, SR, FPS, Assets, Player, renderMix, barSec, variant, linked, recorded } from './engine.js';
 import { FEELS, feel, stutter, unstutter, putFx, beat } from './remix.js';
-import { layout, paint, overlay, barAt, xOf, rows } from './view.js';
+import { layout, paint, overlay, barAt, xOf, rows, rollPat, sung } from './view.js';
 import { DJ, SOUNDS, MORE } from './sounds.js';
 const $ = (s) => document.querySelector(s),
   cv = $('#c'),
@@ -90,14 +90,36 @@ const wants = (p) => {
       for (let i = Math.max(0, Math.floor((a - 3) / 12)); i * 12 < Math.min(S.song.dur, b + 3); i++)
         use.add(`${stem}:${i * 12}:${i * 12 + 12}`);
     };
-  for (const c of p.clips)
-    if (T[c.tr].kind === 'audio' && !p.tracks[c.tr].hide)
-      span(T[c.tr].stem, S.song.t0 + c.src * sb, S.song.t0 + (c.src + c.len) * sb);
+  for (const c of p.clips) {
+    const r = recorded(c);
+    if (r && !p.tracks[c.tr].hide) span(r.stem, S.song.t0 + r.src * sb, S.song.t0 + (r.src + c.len) * sb);
+  }
   if (S.song.chop && !p.tracks.chops.hide) span('vocals', S.song.chop.a, S.song.chop.a + S.song.chop.d);
   return `use=${[...use].sort()}&now=${[...on].sort()}`;
 };
 const asked = new Set();
-const ready = (p) => asked.has(`${id} ${variant(p)} ${wants(p)}`);
+// her moved notes, in seconds of the song
+const moved = (p) => {
+  if (!p.tape || !p.tune) return '';
+  const sb = 240 / S.song.bpm,
+    e = [];
+  for (const n of S.song.notes?.vocals || []) {
+    const v = p.tune[n[0].toFixed(4)];
+    if (v || v === null) e.push([+(S.song.t0 + n[0] * sb).toFixed(3), +(S.song.t0 + (n[0] + n[1]) * sb).toFixed(3), v]);
+  }
+  return e.length ? JSON.stringify(e) : '';
+};
+const tuned = new Map([['', null]]);
+const retuned = async (p) => {
+  const k = moved(p);
+  if (!tuned.has(k)) tuned.set(k, (await J(`/api/songs/${id}/tune`, { method: 'POST', body: k })).file);
+  const A = player.A;
+  if (A.tuned === tuned.get(k)) return;
+  A.tuned = tuned.get(k);
+  A.regions = A.regions.filter((r) => r.stem !== 'vocals');
+  A.rev.clear();
+};
+const ready = (p) => asked.has(`${id} ${variant(p)} ${wants(p)}`) && player.A.tuned === tuned.get(moved(p));
 const stretched = async (p) => {
   // made once, then kept
   const v = variant(p),
@@ -189,8 +211,11 @@ const pickPats = () => {
   const k = Object.keys(S.p.pats),
     find = (tr) => !S.p.tracks[tr].hide && k.find((x) => S.p.pats[x].tr === tr);
   if (!S.p.pats[S.beat]) S.beat = k.find((x) => S.p.pats[x].kind === 'steps');
-  if (!S.p.pats[S.pat] || S.p.tracks[S.p.pats[S.pat].tr].hide)
+  const now = rollPat(S);
+  if (!now || S.p.tracks[now.tr].hide)
     S.pat =
+      find('gtr') ||
+      find('keys') ||
       find('line') ||
       find('hold') ||
       find('strings') ||
@@ -213,6 +238,8 @@ async function open(song) {
   });
   const plan = await fetch(`${b}/plan.json`);
   S.plans = plan.ok ? await plan.json() : null;
+  const read = await fetch(`${b}/notes.json`);
+  if (read.ok) S.song.notes = await read.json();
   const have = await fetch(`${b}/remix.json`);
   S.p = have.ok ? await have.json() : null;
   if (S.p?.v !== 2) S.p = fresh('real');
@@ -249,7 +276,11 @@ async function open(song) {
     dirty = true;
   };
   list();
-  A.make = stretched;
+  A.tuned = null;
+  A.make = async (p) => {
+    await stretched(p);
+    if (p.tape) await retuned(p);
+  };
   S.ready = A.ensure(S.p).catch((e) => {
     S.busy = null;
     say(e.message);
@@ -333,7 +364,7 @@ export async function exportMp4() {
       fc = fr.getContext('2d', { alpha: false }),
       l = layout(W / k, H / k, true, p),
       bs = barSec(p),
-      V = { ...S, p, playing: true, busy: null, sel: null, lev: new Float32Array(TRACKS.length + 1) };
+      V = { ...S, p, playing: true, busy: null, sel: null, rv: {}, rollG: null, lev: new Float32Array(TRACKS.length + 1) };
     V.scroll = Math.max(0, p.from - 0.2);
     V.zoom = (l.gw - 4) / (p.end - V.scroll + 0.15);
     const sink = [],
@@ -344,8 +375,19 @@ export async function exportMp4() {
       V.bar = Math.min(p.end, p.from + Math.max(0, i / FPS - 0.02) / bs);
       const on = (tr) => !p.tracks[tr].hide && p.clips.findLast((c) => c.tr === tr && V.bar >= c.at && V.bar < c.at + c.len)?.pat;
       V.beat = on('kit') || V.beat;
-      V.pat = on('line') || on('chops') || on('pluck') || on('bells') || on('hold') || on('strings') || on('pad') || V.pat;
-      const kk = `${V.beat}|${V.pat}`;
+      V.pat =
+        on('keys') ||
+        on('gtr') ||
+        on('line') ||
+        on('chops') ||
+        on('pluck') ||
+        on('bells') ||
+        on('hold') ||
+        on('strings') ||
+        on('pad') ||
+        V.pat;
+      if (V.rollG) follow(V, V.bar);
+      const kk = `${V.beat}|${V.pat}|${V.rv.x}`;
       if (kk !== key) {
         key = kk;
         sc.setTransform(k, 0, 0, k, 0, 0);
@@ -739,6 +781,24 @@ function list() {
           ]),
       row('Pitch on its own', 'Change speed and pitch apart. Makes the voice a bit blurry.', apart),
     ];
+  const parts = p.clips.filter((c) => c.band != null && !p.tracks[c.tr].hide);
+  if (parts.length) {
+    const w = el('label', 'sw'),
+      i = el('input');
+    Object.assign(i, { type: 'checkbox', checked: parts.every((c) => c.real) });
+    i.setAttribute('role', 'switch');
+    i.setAttribute('aria-label', 'Real instruments');
+    i.onchange = () => {
+      mark();
+      for (const c of parts)
+        if (i.checked) c.real = true;
+        else delete c.real;
+      touched();
+      list();
+    };
+    w.append(i);
+    adjust.push(row('Real instruments', 'On: the recording. Off: every part plays from its notes.', w));
+  }
   if (air) {
     const w = el('label', 'sw'),
       i = el('input');
@@ -845,7 +905,13 @@ const vdrag = (e, get, set, range, lo, hi, hard) => {
     },
   };
 };
-const showPat = (k) => {
+const showPat = (k, c) => {
+  if (!k && c && sung(S, c)) {
+    S.pat = `voice:${c.id}`;
+    if (L.tabs) S.tab = 'roll';
+    place();
+    return;
+  }
   if (!k) return;
   if (S.p.pats[k].kind === 'steps') {
     S.beat = k;
@@ -859,6 +925,23 @@ const mutate = (fn, hard = true) => {
   mark();
   fn();
   touched(hard);
+};
+// from the first edit on, a part plays its notes instead of the recording
+const mine = () => {
+  const l = S.p.clips.filter((c) => c.pat === S.pat && c.real);
+  if (!l.length) return;
+  l.forEach((c) => delete c.real);
+  say(`${T[l[0].tr].name} in ${S.p.pats[S.pat].name} now plays your notes. Undo brings the recording back.`);
+  setTimeout(() => say(''), 5000);
+  list();
+};
+// one of her notes to another pitch, or silent (null). Kept by where it is in the song, so moving a clip keeps it.
+const moveSung = (n, to) => {
+  if (!S.p.tape) return say('Turn off “Pitch on its own” to move her notes', 'OK', () => say(''));
+  mark();
+  S.p.tune = { ...S.p.tune, [n[4]]: n[5] === null && to === null ? 0 : to };
+  if (!S.p.tune[n[4]] && S.p.tune[n[4]] !== null) delete S.p.tune[n[4]];
+  touched();
 };
 const TUNE = { bpm: [40, 160, 3], key: [-8, 10, 1], voice: [-5, 7, 0.5] };
 const speeds = () => [S.song.bpm * 0.6, S.song.bpm * 1.1];
@@ -996,13 +1079,23 @@ const down = {
     }, false),
   pick: (h) => {
     S.track = h.t;
-    showPat(S.p.clips.find((c) => c.tr === h.t)?.pat);
-    if (L.tabs && T[h.t].kind !== 'notes' && T[h.t].kind !== 'steps') S.tab = 'mix';
+    const c = S.p.clips.filter((c) => c.tr === h.t).sort((a, b) => a.at - b.at);
+    const k = c.find((c) => S.bar < c.at + c.len) || c[0];
+    showPat(k?.pat, k);
+    if (L.tabs && T[h.t].kind !== 'notes' && T[h.t].kind !== 'steps' && S.tab !== 'roll') S.tab = 'mix';
+    place();
   },
   beat: (h) => {
     S.beat = h.id;
   },
   rolltr: (h) => {
+    if (h.t === 'vocals') {
+      const c = S.p.clips.filter((c) => c.tr === 'vocals').sort((a, b) => a.at - b.at),
+        i = c.findIndex((c) => S.pat === `voice:${c.id}`),
+        k = i < 0 ? c.find((c) => S.bar < c.at + c.len) || c[0] : c[(i + 1) % c.length];
+      if (k) S.pat = `voice:${k.id}`;
+      return;
+    }
     const l = Object.keys(S.p.pats).filter((k) => S.p.pats[k].tr === h.t);
     if (l.length) S.pat = l[(l.indexOf(S.pat) + 1) % l.length];
   },
@@ -1062,7 +1155,7 @@ const down = {
     let k = S.p.clips.find((c) => c.id === h.id);
     S.sel = k.id;
     S.track = k.tr;
-    showPat(k.pat);
+    showPat(k.pat, k);
     const o = { ...k },
       x = e.offsetX,
       wide = h.x1 - h.x0 > 18,
@@ -1128,18 +1221,20 @@ const down = {
     return down.fpt({ ...h, i });
   },
   roll: (h, e) => {
+    if (rollPat(S)?.sung) return;
     const g = S.rollG,
-      P = S.p.pats[S.pat],
-      t = Math.floor(((e.offsetX - g.gx) / g.bw) * 8) / 8,
+      P = rollPat(S),
+      t = Math.floor(((e.offsetX - g.X0) / g.bw) * 16) / 16,
       m = g.hi - Math.floor((e.offsetY - g.gy) / g.kh);
     mark();
     const n = [t, 0.125, m, 0.7];
     P.notes.push(n);
+    mine();
     player.preview(S.p, P.tr, m);
     touched();
     return {
       move: (v) => {
-        n[1] = Math.max(0.0625, Math.ceil(((v.offsetX - g.gx) / g.bw - t) * 16) / 16);
+        n[1] = Math.max(0.0625, Math.ceil(((v.offsetX - g.X0) / g.bw - t) * 16) / 16);
         dirty = true;
       },
       up: () => touched(),
@@ -1147,10 +1242,26 @@ const down = {
   },
   note: (h, e) => {
     const g = { ...S.rollG },
-      P = S.p.pats[S.pat],
+      P = rollPat(S),
       n = P.notes[h.i],
       o = [...n],
-      end = h.w > 8 && h.x1 - e.offsetX < 5;
+      end = h.wide > 8 && h.x1 - e.offsetX < 6;
+    if (P.sung) {
+      let d = 0;
+      return {
+        move: (m) => {
+          d = clamp(Math.round((e.offsetY - m.offsetY) / g.kh), -12, 12);
+          S.p.tune = { ...S.p.tune, [n[4]]: (n[5] || 0) + d }; // shown while dragging, made when let go
+          dirty = true;
+        },
+        up: () => {
+          const to = (n[5] || 0) + d;
+          S.p.tune = { ...S.p.tune, [n[4]]: n[5] };
+          if (n[5] === undefined) delete S.p.tune[n[4]];
+          if (d) moveSung(n, to);
+        },
+      };
+    }
     let go = false;
     player.preview(S.p, P.tr, n[2]);
     return {
@@ -1161,6 +1272,7 @@ const down = {
           if (Math.hypot(m.offsetX - e.offsetX, m.offsetY - e.offsetY) < 3) return;
           go = true;
           mark();
+          mine();
         }
         if (end) n[1] = Math.max(0.0625, Math.round((o[1] + dx) * 16) / 16);
         else {
@@ -1183,7 +1295,12 @@ const del = (h) => {
     mutate(() => {
       S.p.clips = S.p.clips.filter((c) => c.id !== h.id);
     });
-  else if (h.k === 'note') mutate(() => S.p.pats[S.pat].notes.splice(h.i, 1));
+  else if (h.k === 'note' && rollPat(S).sung) moveSung(rollPat(S).notes[h.i], null);
+  else if (h.k === 'note')
+    mutate(() => {
+      S.p.pats[S.pat].notes.splice(h.i, 1);
+      mine();
+    });
   else if (h.k === 'step')
     mutate(() => {
       S.p.pats[S.beat].rows[h.row][h.i] = 0;
@@ -1250,7 +1367,7 @@ cv.addEventListener('dblclick', (e) => {
       k.pat =
         t.kind === 'steps'
           ? S.beat
-          : S.p.pats[S.pat].tr === t.id
+          : S.p.pats[S.pat]?.tr === t.id
             ? S.pat
             : near?.pat || Object.keys(S.p.pats).find((x) => S.p.pats[x].tr === t.id);
     S.p.clips.push(k);
@@ -1263,6 +1380,33 @@ cv.addEventListener(
   (e) => {
     e.preventDefault();
     if (!S.p) return;
+    const g = S.rollG,
+      z = S.rv;
+    if (
+      g &&
+      L.roll &&
+      (!L.tabs || S.tab === 'roll') &&
+      e.offsetY > g.gy &&
+      e.offsetY < g.gy + g.gh &&
+      e.offsetX > g.gx - 34 &&
+      e.offsetX < g.gx + g.gw
+    ) {
+      if (e.ctrlKey || e.metaKey) {
+        const at = (e.offsetX - g.X0) / g.bw;
+        z.bars = clamp(z.bars * Math.exp(e.deltaY * 0.01), 0.5, g.len);
+        z.x = at - ((e.offsetX - g.gx) / g.gw) * z.bars;
+      } else {
+        z.x += (e.shiftKey ? e.deltaY : e.deltaX) / g.bw;
+        if (!e.shiftKey) {
+          z.dy = (z.dy || 0) - e.deltaY / g.kh;
+          const k = Math.trunc(z.dy);
+          z.top += k;
+          z.dy -= k;
+        }
+      }
+      dirty = true;
+      return;
+    }
     if (e.ctrlKey || e.metaKey) {
       const b = barAt(S, L, e.offsetX);
       S.zoom = clamp(S.zoom * Math.exp(-e.deltaY * 0.01), (L.gw - 8) / (S.p.end + 1), 400);
@@ -1329,6 +1473,20 @@ addEventListener('drop', (e) => {
 });
 addEventListener('resize', size);
 size();
+// the piano roll keeps up with the song: same track, whichever clip is playing, the page the playhead is on
+const follow = (S, b) => {
+  const P = rollPat(S);
+  if (!P) return;
+  const k = S.p.clips.find((c) => c.tr === P.tr && b >= c.at && b < c.at + c.len);
+  if (!k) return;
+  const want = P.sung ? `voice:${k.id}` : k.pat;
+  if (want !== S.pat) ((S.pat = want), (dirty = true));
+  const z = S.rv,
+    g = S.rollG;
+  if (!z || !g || z.pat !== S.pat) return;
+  const x = P.sung ? b - k.at : (b - k.at + (k.src || 0)) % P.len;
+  if (x < z.x || x > z.x + z.bars) ((z.x = Math.floor(x)), (z.top = null), (dirty = true));
+};
 let lastBar = -1;
 function frame() {
   requestAnimationFrame(frame);
@@ -1345,6 +1503,7 @@ function frame() {
       dirty = true;
     }
   }
+  if (S.playing && !drag && L.roll && (!L.tabs || S.tab === 'roll')) follow(S, S.bar);
   if (dirty) {
     dirty = false;
     hits = [];

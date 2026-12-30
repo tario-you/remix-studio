@@ -7,14 +7,18 @@ export const TRACKS = [
   ['harmony', 'Harmony', 'audio', '#f0a08e'],
   ['ghost', 'Reverse', 'audio', '#c78bd0'],
   ['chops', 'Vocal chops', 'notes', '#ea86b6'],
-  ['piano', 'Piano', 'audio', '#5fa8d3'],
-  ['guitar', 'Guitar', 'audio', '#d9a24b'],
-  ['other', 'Other', 'audio', '#6fbf8f'],
-  ['bass', 'Bass', 'audio', '#8d7be0'],
+  ['keys', 'Piano', 'notes', '#5fa8d3'], // the song's own parts, read into notes and played by recorded instruments
+  ['gtr', 'Guitar', 'notes', '#d9a24b'],
+  ['oth', 'Strings', 'notes', '#6fbf8f'],
+  ['ebass', 'Bass', 'notes', '#8d7be0'],
+  ['piano', 'Piano (real)', 'audio', '#5fa8d3'],
+  ['guitar', 'Guitar (real)', 'audio', '#d9a24b'],
+  ['other', 'Other (real)', 'audio', '#6fbf8f'],
+  ['bass', 'Bass (real)', 'audio', '#8d7be0'],
   ['drums', 'Drums', 'audio', '#b0876a'],
   ['line', 'Low note', 'notes', '#e8a13a'],
   ['hold', 'Held synth', 'notes', '#c9b45a'],
-  ['strings', 'Strings', 'notes', '#d98a6a'],
+  ['strings', 'String chords', 'notes', '#d98a6a'],
   ['zither', 'Guzheng', 'notes', '#b7c46a'],
   ['pad', 'Pad', 'notes', '#4fb5b0'],
   ['saw', 'Supersaw', 'notes', '#ff8a5c'],
@@ -34,8 +38,31 @@ export const TRACKS = [
   peak: id === 'harmony' || id === 'ghost' ? 'vocals' : id,
 }));
 export const T = Object.fromEntries(TRACKS.map((t) => [t.id, t]));
+// which recorded instrument plays a track, and how fast a note lets go
+const PLAYS = {
+  strings: ['strings', 0.11],
+  line: ['strings', 0.04],
+  oth: ['strings', 0.06],
+  zither: ['zither', 0],
+  keys: ['keys', 0.09],
+  gtr: ['guitar', 0.1],
+  ebass: ['ebass', 0.05],
+};
+export const AS_NOTES = { piano: 'keys', guitar: 'gtr', other: 'oth', bass: 'ebass' };
+const REAL = Object.fromEntries(Object.entries(AS_NOTES).map(([a, b]) => [b, a]));
+// the recording a clip plays, if it plays one: a voice or stem clip, or a note clip nobody has edited yet
+export const recorded = (k) =>
+  k.real
+    ? { stem: REAL[k.tr], src: k.band + (k.src || 0) }
+    : T[k.tr].kind === 'audio'
+      ? { stem: k.stem || T[k.tr].stem, src: k.src }
+      : null;
 export const KIT = ['kick', 'snare', 'snap', 'hat', 'shaker'];
 const PUMP = new Set([
+  'keys',
+  'gtr',
+  'oth',
+  'ebass',
   'piano',
   'guitar',
   'other',
@@ -207,6 +234,7 @@ export class Assets {
   }
   file(stem) {
     if (this.v !== 'tape') return `${this.base}/${this.v}/${stem}.pcm`;
+    if (stem === 'vocals' && this.tuned) return `${this.base}/tuned/${this.tuned}.pcm`; // with her notes where they were dragged
     return stem === 'harmony' ? `${this.base}/${this.song.bpm}_0_0/harmony.pcm` : `${this.base}/${stem}.pcm`;
   }
   find(stem, a, b) {
@@ -216,9 +244,9 @@ export class Assets {
     // recorded notes and effects in web/kit, read the first time something needs them
     this.meta ??= await (await fetch('/kit/kit.json')).json();
     this.smp ??= {};
-    const want = ['strings', 'zither']
-      .filter((k) => !p.tracks[k].hide || (k === 'strings' && !p.tracks.line.hide))
-      .flatMap((k) => this.meta[k].map((n) => k + n[0]));
+    const want = Object.keys(PLAYS)
+      .filter((k) => !p.tracks[k].hide)
+      .flatMap((k) => this.meta[PLAYS[k][0]].map((n) => PLAYS[k][0] + n[0]));
     if (!p.tracks.fx.hide) want.push(...p.clips.filter((c) => this.meta.fx[c.fx]).map((c) => c.fx));
     await Promise.all(
       [...new Set(want)].map(async (n) => {
@@ -235,8 +263,9 @@ export class Assets {
     await this.kitFiles(p);
     const need = [],
       want = p.clips
-        .filter((c) => T[c.tr].kind === 'audio' && !p.tracks[c.tr].hide)
-        .map((c) => [c.stem || T[c.tr].stem, Math.max(0, this.sec(c.src)), Math.min(this.dur, this.sec(c.src + c.len))]);
+        .filter((c) => recorded(c) && !p.tracks[c.tr].hide)
+        .map((c) => [c, recorded(c)])
+        .map(([c, r]) => [r.stem, Math.max(0, this.sec(r.src)), Math.min(this.dur, this.sec(r.src + c.len))]);
     if (this.chop && p.clips.some((c) => c.tr === 'chops')) want.push(['vocals', this.chop.a, this.chop.b]);
     for (const [stem, a, b] of want) {
       const t = { stem };
@@ -465,24 +494,24 @@ export class Graph {
       n.start(t, h.a - r.a, h.b - h.a);
       return;
     }
-    if (tr === 'strings' || tr === 'zither' || tr === 'line') {
+    if (PLAYS[tr]) {
       // the nearest recorded note, retuned; strings loop inside their steady part, so they hold as long as the chord does
       const w = midi + p.key + (song.tune || 0),
-        kit = tr === 'zither' ? tr : 'strings',
+        [kit, off] = PLAYS[tr],
         q = this.A.meta?.[kit].reduce((a, b) => (Math.abs(b[0] - w) < Math.abs(a[0] - w) ? b : a)),
         b = q && this.A.smp[kit + q[0]];
       if (!b) return;
       const n = new AudioBufferSourceNode(c, { buffer: b, playbackRate: 2 ** ((w - q[0] - q[1] / 100) / 12) }),
         held = kit === 'strings',
-        one = tr === 'line'; // one bow: hands straight over to the next note
+        soft = tr === 'strings';
       if (held) Object.assign(n, { loop: true, loopStart: q[2], loopEnd: q[3] });
       g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(v, t + (one ? 0.05 : held ? 0.09 : 0.003));
-      if (held) g.gain.setTargetAtTime(0, t + d - 0.02, one ? 0.04 : 0.11);
+      g.gain.linearRampToValueAtTime(v, t + (soft ? 0.09 : held ? 0.05 : 0.003));
+      if (off) g.gain.setTargetAtTime(0, t + Math.max(0.05, d - 0.02), off);
       n.connect(g).connect(out);
       this._keep(n, g);
       n.start(t, held ? 0.12 : 0);
-      n.stop(t + (held ? d + 0.7 : 2.6));
+      n.stop(t + (off ? d + 0.7 : 2.6));
       return;
     }
     const osc = (type, fr, lv, det = 0, pan = 0) => {
@@ -661,16 +690,17 @@ export class Graph {
         } else this.rise(p, song, k, Math.max(now, at(s)), at(e), (s - k.at) / k.len);
         continue;
       }
-      if (t.kind === 'audio' || t.kind === 'tex') {
+      const au = recorded(k);
+      if (au || t.kind === 'tex') {
         if (!starts) continue;
         const o = s - k.at,
           g = new GainNode(c, { gain: 0 }),
-          n = new AudioBufferSourceNode(c, { playbackRate: t.kind === 'audio' ? this.A.rate(p) : 1 }),
+          n = new AudioBufferSourceNode(c, { playbackRate: au ? this.A.rate(p) : 1 }),
           t0 = Math.max(now, at(s)),
           t1 = at(e),
           fi = Math.max(0.004, k.fi || 0),
           fo = Math.max(0.004, k.fo || 0),
-          gv = db(k.gain || 0),
+          gv = k.real ? 1 : db(k.gain || 0),
           full = k.at + k.len;
         const lv = (x) => gv * Math.min(1, (x - k.at) / fi, Math.max(0, full - x) / fo);
         g.gain.setValueAtTime(Math.max(0, lv(s)), t0);
@@ -690,14 +720,14 @@ export class Graph {
           n.stop(t1 + 0.01);
           continue;
         }
-        const A0 = this.A.sec(k.src),
-          A1 = Math.min(this.A.dur, this.A.sec(k.src + k.len));
+        const A0 = this.A.sec(au.src),
+          A1 = Math.min(this.A.dur, this.A.sec(au.src + k.len));
         let off;
         if (k.rev) {
-          n.buffer = this.A.reversed(t.stem, A0, A1);
+          n.buffer = this.A.reversed(au.stem, A0, A1);
           off = o * this.A.srcBar;
         } else {
-          const r = this.A.find(k.stem || t.stem, A0, A1);
+          const r = this.A.find(au.stem, A0, A1);
           if (!r) continue;
           n.buffer = r.buf;
           off = A0 - r.a + o * this.A.srcBar;

@@ -149,6 +149,28 @@ function wave(c, S, L, k, x0, x1, y, h, col) {
   }
   c.fill();
 }
+// the notes she sings inside a voice clip, where they were dragged to. [bar in clip, bars, midi, loudness, name, half steps moved]
+export function sung(S, k) {
+  const all = S.song.notes?.vocals;
+  if (!all || k.tr !== 'vocals' || k.rev) return null;
+  const o = [];
+  for (const [t, d, m, v] of all) {
+    if (t < k.src - 0.02 || t >= k.src + k.len - 0.01) continue;
+    const id = t.toFixed(4),
+      e = S.p.tune?.[id];
+    o.push([Math.max(0, t - k.src), Math.min(d, k.src + k.len - t), m + (e || 0), v, id, e]);
+  }
+  return o;
+}
+// what the piano roll shows: a pattern, or one clip of her voice
+export function rollPat(S) {
+  if (S.pat?.startsWith('voice:')) {
+    const k = S.p.clips.find((c) => c.id === S.pat.slice(6)),
+      notes = k && sung(S, k);
+    return notes ? { tr: 'vocals', name: 'Her voice', len: k.len, notes, sung: true } : null;
+  }
+  return S.p.pats[S.pat] || null;
+}
 function clip(c, S, L, k, hits) {
   const t = T[k.tr],
     p = S.p;
@@ -177,7 +199,22 @@ function clip(c, S, L, k, hits) {
   }
   const iy = y + hd,
     ih = h - hd;
-  if (t.kind === 'audio') wave(c, S, L, k, x0, x1, iy, ih, hd ? hex(t.color, 1) : t.color);
+  const vn = sung(S, k);
+  if (vn) {
+    const ms = vn.map((n) => n[2]),
+      lo = Math.min(...ms),
+      hi = Math.max(...ms),
+      nh = Math.max(2, Math.min(5, ih / 12));
+    for (const [nt, d, m, v, , e] of vn) {
+      c.fillStyle = e === null ? hex(t.color, 0.2) : e ? '#fff' : hex(t.color, 0.55 + 0.45 * v);
+      c.fillRect(
+        x0 + nt * S.zoom,
+        iy + 2 + ((hi - m) / Math.max(1, hi - lo)) * (ih - nh - 4),
+        Math.max(1.5, d * S.zoom - 0.8),
+        nh,
+      );
+    }
+  } else if (t.kind === 'audio') wave(c, S, L, k, x0, x1, iy, ih, hd ? hex(t.color, 1) : t.color);
   else if (t.kind === 'fx') {
     c.fillStyle = hex(t.color, 0.8);
     c.beginPath();
@@ -247,7 +284,7 @@ function clip(c, S, L, k, hits) {
         ? { hit: 'Hit', impact: 'Hit', whoosh: 'Whoosh', sweep: 'Guzheng sweep', fall: 'Fall' }[k.fx] || 'Riser'
         : t.kind === 'audio' || t.kind === 'tex'
           ? t.name
-          : `${t.name} · ${p.pats[k.pat]?.name || ''}`;
+          : `${t.name} · ${p.pats[k.pat]?.name || ''}${k.band != null && !k.real ? ' · your notes' : ''}`;
     txt(c, nm, Math.max(X, L.gx) + 4, y + hd / 2 + 0.5, '#12171a', F(8.5, 650), 'left', W - 8);
   }
   c.strokeStyle = '#fff';
@@ -629,12 +666,28 @@ export function paint(c, S, L, hits) {
   if (show('roll')) {
     const r = L.roll;
     panel(c, r, 'Piano roll');
-    const pt = p.pats[S.pat],
+    const pt = rollPat(S),
       tr = pt?.tr;
     if (!V || r.w > 200) {
-      const kinds = ['line', 'hold', 'strings', 'zither', 'pad', 'saw', 'pluck', 'chops', 'bells', 'sub'];
+      const kinds = [
+        'vocals',
+        'keys',
+        'gtr',
+        'oth',
+        'ebass',
+        'line',
+        'hold',
+        'strings',
+        'zither',
+        'pad',
+        'saw',
+        'pluck',
+        'chops',
+        'bells',
+        'sub',
+      ];
       let X = r.x + 74;
-      for (const k of kinds.filter((k) => S.row[k] != null)) {
+      for (const k of kinds.filter((k) => S.row[k] != null && (k !== 'vocals' || S.song.notes?.vocals))) {
         if (X > r.x + r.w - 60) break;
         const on = tr === k;
         c.fillStyle = on ? T[k].color : '#48545c';
@@ -650,53 +703,93 @@ export function paint(c, S, L, hits) {
       if (pt && r.x + r.w - X > 60) txt(c, pt.name, r.x + r.w - 10, r.y + 12.5, C.dim, F(10.5), 'right', r.x + r.w - X - 16);
     }
     if (pt) {
-      let lo = 127,
-        hi = 0;
-      for (const n of pt.notes) {
-        lo = Math.min(lo, n[2]);
-        hi = Math.max(hi, n[2]);
-      }
-      if (lo > hi) {
-        lo = 60;
-        hi = 72;
-      }
-      lo -= 2;
-      hi += 2;
-      const n = hi - lo + 1,
-        gx = r.x + 34,
+      const gx = r.x + 34,
         gy = r.y + 25,
         gw = r.w - 36,
         gh = r.h - 28,
-        kh = gh / n,
-        bw = gw / pt.len;
-      S.rollG = { gx, gy, gw, gh, kh, bw, hi, len: pt.len };
+        z = (S.rv ??= {}); // what part of the pattern is in view
+      let lo = 127,
+        hi = 0;
+      for (const n of pt.notes) {
+        lo = Math.min(lo, Math.floor(n[2]));
+        hi = Math.max(hi, Math.ceil(n[2]));
+      }
+      if (lo > hi) [lo, hi] = [60, 72];
+      lo -= 5;
+      hi += 5;
+      if (z.pat !== S.pat || V !== z.V)
+        Object.assign(z, {
+          pat: S.pat,
+          V,
+          x: pt.notes.length ? Math.floor(Math.min(...pt.notes.map((q) => q[0]))) : 0,
+          bars: Math.min(pt.len, gw > 700 ? 4 : 2),
+          top: null,
+        });
+      z.bars = Math.max(0.5, Math.min(pt.len, z.bars));
+      z.x = Math.max(0, Math.min(pt.len - z.bars, z.x));
+      const n = Math.min(hi - lo + 1, Math.max(8, Math.floor(gh / (L.narrow ? 11 : 10)))),
+        kh = gh / n;
+      if (z.top == null) {
+        const see = pt.notes.filter((q) => q[0] + q[1] > z.x && q[0] < z.x + z.bars).map((q) => q[2]),
+          mid = see.length ? (Math.min(...see) + Math.max(...see)) / 2 : (lo + hi) / 2;
+        z.top = Math.round(mid + n / 2);
+      }
+      z.top = Math.max(lo + n - 1, Math.min(hi, z.top));
+      z.n = n;
+      const top = z.top,
+        bw = gw / z.bars,
+        X0 = gx - z.x * bw;
+      S.rollG = { gx, gy, gw, gh, kh, bw, X0, hi: top, len: pt.len };
       c.save();
       c.beginPath();
       c.rect(r.x + 2, gy, r.w - 4, gh);
       c.clip();
-      for (let m = lo; m <= hi; m++) {
-        const y = gy + (hi - m) * kh,
-          bk = NN[m % 12].includes('#');
+      for (let m = top - n; m <= top; m++) {
+        const y = gy + (top - m) * kh,
+          bk = NN[((m % 12) + 12) % 12].includes('#');
         c.fillStyle = bk ? '#1b2227' : '#222a30';
         c.fillRect(gx, y, gw, kh - 0.5);
-        c.fillStyle = bk ? '#1a1f23' : '#d9dfe2';
-        c.fillRect(r.x + 2, y, 31, kh - 0.5);
-        if (m % 12 === 0 && kh > 5) txt(c, `C${m / 12 - 1}`, r.x + 30, y + kh / 2, '#39434a', F(Math.min(9, kh), 600), 'right');
       }
-      for (let i = 0; i <= pt.len * 4; i++) {
-        c.fillStyle = i % 4 ? 'rgba(255,255,255,.035)' : 'rgba(255,255,255,.13)';
-        c.fillRect(gx + (i * bw) / 4, gy, 1, gh);
+      const fine = bw > 150 ? 16 : bw > 60 ? 8 : 4;
+      for (let i = Math.ceil(z.x * fine); i <= (z.x + z.bars) * fine; i++) {
+        c.fillStyle = i % fine ? (i % (fine / 4) ? 'rgba(255,255,255,.03)' : 'rgba(255,255,255,.07)') : 'rgba(255,255,255,.2)';
+        c.fillRect(X0 + (i * bw) / fine, gy, 1, gh);
       }
-      H_(gx, gy, gw, gh, 'roll', { cur: 'copy' });
-      pt.notes.forEach(([t, d, m, v], i) => {
-        const X = gx + t * bw,
-          y = gy + (hi - m) * kh,
+      H_(gx, gy, gw, gh, 'roll', { cur: pt.sung ? 'default' : 'copy', tip: pt.sung ? null : 'Click to add a note' });
+      pt.notes.forEach(([t, d, m, v, , e], i) => {
+        const X = X0 + t * bw,
+          y = gy + (top - m) * kh,
           w = Math.max(3, d * bw - 1);
-        c.fillStyle = hex(T[tr].color, 0.45 + 0.55 * v);
+        if (X + w < gx || X > gx + gw || y + kh < gy || y > gy + gh) return;
+        c.fillStyle = e === null ? hex(T[tr].color, 0.15) : hex(T[tr].color, 0.45 + 0.55 * v);
         rr(c, X + 0.5, y + 0.3, w, Math.max(2, kh - 1.2), 2);
         c.fill();
-        H_(X, y, w, Math.max(4, kh), 'note', { i, x1: X + w, cur: 'move' });
+        if (e || e === null) {
+          c.strokeStyle = e ? '#fff' : hex(T[tr].color, 0.6);
+          c.lineWidth = 1;
+          c.stroke();
+        }
+        if (w > 22 && kh >= 9)
+          txt(c, NN[((Math.round(m) % 12) + 12) % 12], X + 5, y + kh / 2, '#12171a', F(Math.min(9.5, kh - 1), 650));
+        const hx = Math.max(X, gx);
+        H_(hx, y, Math.min(X + w, gx + gw) - hx, Math.max(4, kh), 'note', {
+          i,
+          x1: X + w,
+          wide: w,
+          cur: pt.sung ? 'ns-resize' : 'move',
+          tip: pt.sung
+            ? 'Drag up or down. Right-click to silence it.'
+            : 'Drag to move, pull its end to stretch, right-click to delete',
+        });
       });
+      for (let m = top - n; m <= top; m++) {
+        const y = gy + (top - m) * kh,
+          k = ((m % 12) + 12) % 12,
+          bk = NN[k].includes('#');
+        c.fillStyle = bk ? '#1a1f23' : '#d9dfe2';
+        c.fillRect(r.x + 2, y, 31, kh - 0.5);
+        if (k === 0 && kh > 5) txt(c, `C${m / 12 - 1}`, r.x + 30, y + kh / 2, '#39434a', F(Math.min(9, kh), 600), 'right');
+      }
       c.restore();
     }
   }
@@ -799,6 +892,15 @@ export function overlay(c, S, L) {
         c.fillStyle = T[k.tr].color;
         c.fillRect(P.x, y, 7, L.rowH - 1);
       }
+      if (S.rollG && (!L.tabs || S.tab === 'roll') && (k.pat === S.pat || `voice:${k.id}` === S.pat)) {
+        const g = S.rollG,
+          q = k.pat ? (b - k.at + (k.src || 0)) % g.len : b - k.at,
+          X = g.X0 + q * g.bw;
+        if (X >= g.gx && X <= g.gx + g.gw) {
+          c.fillStyle = C.acc;
+          c.fillRect(X, g.gy, 1.5, g.gh);
+        }
+      }
       const pt = p.pats[k.pat];
       if (!pt) continue;
       const q = (((b - k.at + (k.src || 0)) % pt.len) + pt.len) % pt.len;
@@ -807,10 +909,6 @@ export function overlay(c, S, L) {
           i = Math.floor(q * 16);
         c.fillStyle = 'rgba(255,157,60,.28)';
         c.fillRect(g.sx + i * g.sw, g.y0 - 4, g.sw, g.rh * 5 + 3);
-      }
-      if (k.pat === S.pat && S.rollG && (!L.tabs || S.tab === 'roll')) {
-        c.fillStyle = C.acc;
-        c.fillRect(S.rollG.gx + q * S.rollG.bw, S.rollG.gy, 1.5, S.rollG.gh);
       }
     }
   if (S.mixG && S.lev && (!L.tabs || S.tab === 'mix'))

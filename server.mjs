@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 // node server.mjs [port]  -> the studio, on this computer only
 import http from 'node:http';
 import fs from 'node:fs';
@@ -250,6 +251,30 @@ async function take(r, id, u) {
   r.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' });
   fs.createReadStream(f).pipe(r);
 }
+async function tune(q, r, id) {
+  // her voice with some notes moved
+  const d = dir(id),
+    e = JSON.parse(await body(q));
+  if (!Array.isArray(e) || e.some((x) => !(x[1] > x[0]) || !(x[2] === null || Math.abs(x[2]) <= 24)))
+    throw new Error('bad notes');
+  const n = createHash('sha1').update(JSON.stringify(e)).digest('hex').slice(0, 16),
+    t = path.join(d, 'tuned'),
+    f = path.join(t, `${n}.pcm`);
+  if (!fs.existsSync(f)) {
+    await new Promise((ok, no) => {
+      const p = spawn('uv', ['run', '-q', path.join(ROOT, 'tune.py'), d, f], { stdio: ['pipe', 'ignore', 'inherit'] });
+      p.on('close', (c) => (c ? no(new Error('That note did not move')) : ok()));
+      p.stdin.end(JSON.stringify(e));
+    });
+    const old = fs
+      .readdirSync(t)
+      .map((x) => [fs.statSync(path.join(t, x)).mtimeMs, x])
+      .sort((a, b) => b[0] - a[0])
+      .slice(8);
+    for (const [, x] of old) fs.rmSync(path.join(t, x));
+  }
+  return J(r, { file: n });
+}
 http
   .createServer(async (q, r) => {
     try {
@@ -281,6 +306,7 @@ http
           return await toMp4(q, r, u);
         }
         if (a === 'songs' && act === 'stretch' && q.method === 'POST') return stretch(r, id, u);
+        if (a === 'songs' && act === 'tune' && q.method === 'POST') return await tune(q, r, id);
         if (a === 'songs' && act === 'take' && q.method === 'POST') return await take(r, id, u);
         if (a === 'import' && q.method === 'POST') return await importSong(q, r, u);
         if (a === 'reveal' && q.method === 'POST') {
