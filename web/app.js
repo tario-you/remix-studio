@@ -906,20 +906,12 @@ const vdrag = (e, get, set, range, lo, hi, hard) => {
   };
 };
 const showPat = (k, c) => {
-  if (!k && c && sung(S, c)) {
-    S.pat = `voice:${c.id}`;
-    if (L.tabs) S.tab = 'roll';
-    place();
-    return;
-  }
-  if (!k) return;
-  if (S.p.pats[k].kind === 'steps') {
-    S.beat = k;
-    if (L.tabs) S.tab = 'rack';
-  } else {
-    S.pat = k;
-    if (L.tabs) S.tab = 'roll';
-  }
+  if (!k && !(c && sung(S, c))) return;
+  const steps = k && S.p.pats[k].kind === 'steps';
+  if (steps) S.beat = k;
+  else S.pat = k || `voice:${c.id}`;
+  if (L.tabs) S.tab = steps ? 'rack' : 'roll';
+  place(); // the Sounds panel lies over the tabs, so it has to make way
 };
 const mutate = (fn, hard = true) => {
   mark();
