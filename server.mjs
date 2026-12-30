@@ -13,7 +13,13 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url)),
   PORT = +(process.argv[2] || process.env.PORT || 4317);
 process.env.PATH += `:/opt/homebrew/bin:/usr/local/bin:${os.homedir()}/.local/bin`; // where Homebrew and uv put things, for launches without a shell
 for (const d of [SONGS, OUT]) fs.mkdirSync(d, { recursive: true });
-const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript', json: 'application/json', mp4: 'video/mp4' };
+const MIME = {
+  html: 'text/html; charset=utf-8',
+  js: 'text/javascript',
+  json: 'application/json',
+  mp4: 'video/mp4',
+  flac: 'audio/flac',
+};
 const run = (cmd, a, on) =>
   new Promise((ok, no) => {
     const p = spawn(cmd, a, { stdio: ['ignore', 'pipe', 'pipe'] });

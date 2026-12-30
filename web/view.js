@@ -181,7 +181,7 @@ function clip(c, S, L, k, hits) {
   else if (t.kind === 'fx') {
     c.fillStyle = hex(t.color, 0.8);
     c.beginPath();
-    if (k.fx === 'hit') {
+    if (['hit', 'impact', 'fall'].includes(k.fx)) {
       c.moveTo(x0, iy);
       c.lineTo(x0 + S.zoom * 0.7, iy + ih);
       c.lineTo(x0, iy + ih);
@@ -244,9 +244,7 @@ function clip(c, S, L, k, hits) {
   if (hd && W > 24) {
     const nm =
       t.kind === 'fx'
-        ? k.fx === 'hit'
-          ? 'Hit'
-          : 'Riser'
+        ? { hit: 'Hit', impact: 'Hit', whoosh: 'Whoosh', sweep: 'Guzheng sweep', fall: 'Fall' }[k.fx] || 'Riser'
         : t.kind === 'audio' || t.kind === 'tex'
           ? t.name
           : `${t.name} · ${p.pats[k.pat]?.name || ''}`;
@@ -588,7 +586,7 @@ export function paint(c, S, L, hits) {
     const pt = p.pats[S.pat],
       tr = pt?.tr;
     if (!V || r.w > 200) {
-      const kinds = ['pad', 'saw', 'pluck', 'chops', 'bells', 'sub'];
+      const kinds = ['hold', 'strings', 'zither', 'pad', 'saw', 'pluck', 'chops', 'bells', 'sub'];
       let X = r.x + 74;
       for (const k of kinds.filter((k) => S.row[k] != null)) {
         if (X > r.x + r.w - 60) break;

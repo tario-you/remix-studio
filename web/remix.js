@@ -95,6 +95,14 @@ export function build(song, pk, plan = autoPlan(song)) {
     return o;
   };
   const tones = (c) => (c.q === 'm' ? [0, 3, 7, 10] : [0, 4, 7, 14]).map((x) => c.r + x);
+  const tie = (l) => {
+    // a note both chords share is held through, not struck again
+    for (let i = l.length - 1; i >= 0; i--) {
+      const n = l[i],
+        b = l.find((x) => x !== n && x[2] === n[2] && Math.abs(x[0] + x[1] - n[0]) < 1e-6);
+      if (b) ((b[1] += n[1]), l.splice(i, 1));
+    }
+  };
   const pat = (tr, name, src, len) => {
     const notes = [];
     for (const c of progression(src, len)) {
@@ -107,7 +115,34 @@ export function build(song, pk, plan = autoPlan(song)) {
           [near(x, 67), 0.4],
         ])
           notes.push([c.t, c.d, m, v]);
-      else if (tr === 'sub') {
+      else if (tr === 'hold')
+        for (const [m, v] of [
+          [near(r, 48), 0.7],
+          [near(t5, 55), 0.6],
+          [near(t3, 60), 0.6],
+          [near(r, 67), 0.4],
+        ])
+          notes.push([c.t, c.d, m, v]);
+      else if (tr === 'strings')
+        for (const [m, v] of [
+          [near(r, 43), 0.8],
+          [near(t5, 55), 0.6],
+          [near(t3, 64), 0.65],
+          [near(r, 72), 0.45],
+        ])
+          notes.push([c.t, c.d, m, v]);
+      else if (tr === 'zither') {
+        const q = [near(r, 60), near(t5, 67), near(r, 72), near(t3, 76)];
+        [
+          [0, 0, 0.9],
+          [2, 1, 0.6],
+          [4, 2, 0.75],
+          [6, 3, 0.8],
+          [8, 2, 0.85],
+          [11, 1, 0.55],
+          [12, 3, 0.7],
+        ].forEach(([st, w, v]) => st / 16 < c.d && notes.push([c.t + st / 16, 0.25, q[w], v]));
+      } else if (tr === 'sub') {
         const m = near(r, 34);
         if (c.d < 1 || name === 'Breather') notes.push([c.t, c.d * 0.94, m, 0.85]);
         else notes.push([c.t, 0.62, m, 0.85], [c.t + 0.6875, 0.28, m, 0.6]);
@@ -148,6 +183,7 @@ export function build(song, pk, plan = autoPlan(song)) {
         for (let i = 0; i < c.d * 8; i++) if (i % 2 === 0) notes.push([c.t + i / 8, 0.125, up[i % 8], v[i % 8]]);
       }
     }
+    if (tr === 'hold' || tr === 'strings') tie(notes);
     const k = `${tr}-${name}`.toLowerCase().replace(/\s+/g, '-');
     pats[k] = { name: `${name}`, tr, kind: 'notes', len, notes };
     return k;
@@ -176,6 +212,19 @@ export function build(song, pk, plan = autoPlan(song)) {
       snare: S16('----8-------8--2'),
       snap: S16('----5-------6---'),
       hat: S16('5-3-5-3-5-3-5-32'),
+      shaker: S16('----------------'),
+    },
+  };
+  pats['beat-dj'] = {
+    name: 'DJ kick',
+    tr: 'kit',
+    kind: 'steps',
+    len: 1,
+    rows: {
+      kick: S16('9-9-9-9-9-9-9-9-'),
+      snare: S16('----------------'),
+      snap: S16('--5---5---5---5-'),
+      hat: S16('-5-5-5-5-5-5-5-5'),
       shaker: S16('----------------'),
     },
   };
@@ -249,6 +298,10 @@ export function build(song, pk, plan = autoPlan(song)) {
     }
     if (K === 'bridge') add('kit', b + h, s.len - h, { pat: 'beat-snaps' });
     if (K === 'build' || K === 'last') add('kit', b + drop, s.len - drop, { pat: 'beat-full' });
+    const end = K === 'outro' ? { fo: Math.min(3, s.len) } : {};
+    syn('hold', 0, undefined, end);
+    syn('strings', 0, undefined, end);
+    if (K !== 'breather') syn('zither', K === 'last' ? 0 : h, undefined, end);
     if (K === 'bridge') syn('pad', h, undefined, { fi: 1 });
     else syn('pad');
     if (K === 'hook') {
@@ -328,6 +381,9 @@ export function build(song, pk, plan = autoPlan(song)) {
       other: tr(-9, 0.25, 0, 0.86, 150),
       bass: tr(-13, 0, 0, 0.66, 130),
       drums: tr(-5, 0.05, 0, 1, 0, 0, true),
+      hold: tr(-9, 0.12, 0, 0.72, 90, 0, true),
+      strings: tr(-4, 0.3, 0, 0.93, 60, 0, true),
+      zither: tr(-9, 0.3, 0.1, 0.95, 120, 0.15, true),
       pad: tr(-9, 0.3, 0, 0.46, 170),
       saw: tr(-1, 0.3, 0.08, 0.76, 170, 0, true),
       pluck: tr(-3, 0.3, 0.35, 0.86, 220, 0, true),
@@ -341,36 +397,90 @@ export function build(song, pk, plan = autoPlan(song)) {
   };
 }
 
-// three places to start from. `plans` is the song's own plan.json, when it has one
+// places to start from. `plans` is the song's own plan.json, when it has one
 export const FEELS = [
+  { id: 'dj', name: 'DJ style, no drums', why: 'Held synth, strings and bass that dip on each beat.' },
+  { id: 'kick', name: 'DJ style with the kick', why: 'The same, plus the kick Douyin remixes use.' },
+  { id: 'strings', name: 'Voice + strings', why: 'Close and dry. Real strings that hold.' },
   { id: 'real', name: 'The real song, just slowed', why: 'Nothing added. Drums out.' },
-  { id: 'duo', name: 'Voice + piano', why: 'Close and dry. Nothing else.' },
-  { id: 'bass', name: 'Voice, piano + bass', why: 'The same, with a deep bass under it.' },
 ];
+// risers, falls and hits go where one part turns into the next
+export const FX = { rise: 3.967, whoosh: 1.17, sweep: 2.428, fall: 0, impact: 0 }; // seconds from the start of the sound to its peak
+export function putFx(p, name, on, gain = 0) {
+  const names = name === 'riser' ? ['riser', 'hit'] : [name],
+    bs = 240 / p.bpm;
+  p.clips = p.clips.filter((c) => !names.includes(c.fx));
+  if (on)
+    p.sections.forEach((s, i) => {
+      if (!i || !/hook|bridge|build/i.test(s.name)) return;
+      if (name === 'riser') {
+        const n = Object.values(p.pats).find((x) => x.tr === 'pad' && x.name === s.name)?.notes[0]?.[2] ?? 60;
+        p.clips.push(
+          { id: `f1${i}`, tr: 'fx', at: s.at - 1, len: 1, fx: 'riser', note: n + 12 },
+          { id: `f2${i}`, tr: 'fx', at: s.at, len: 1, fx: 'hit' },
+        );
+      } else
+        p.clips.push({
+          id: `f${name}${i}`,
+          tr: 'fx',
+          at: s.at - FX[name] / bs,
+          len: { rise: 4.18, whoosh: 1.36, sweep: 4, fall: 3.86, impact: 1.14 }[name] / bs,
+          fx: name,
+          gain,
+        });
+    });
+  const any = p.clips.some((c) => c.tr === 'fx');
+  Object.assign(p.tracks.fx, { hide: !any, mute: !any });
+  return p;
+}
+export const beat = (p, on) => {
+  // the kick on every beat of the full-speed song: eight to a slowed bar
+  p.clips = p.clips.filter((c) => c.tr !== 'kit');
+  if (on)
+    p.sections.forEach((s, i) => {
+      const half = i ? 0 : Math.floor(((p.sections[1]?.at ?? p.end) - s.at) / 2);
+      if (/hook|bridge|build/i.test(s.name))
+        p.clips.push({
+          id: `k${i}`,
+          tr: 'kit',
+          at: s.at + half,
+          len: (p.sections[i + 1]?.at ?? p.end) - s.at - half,
+          pat: 'beat-dj',
+          src: 0,
+        });
+    });
+  Object.assign(p.tracks.kit, { hide: !on, mute: !on, vol: -8 });
+  return p;
+};
 export function feel(id, song, pk, plans, keep) {
   const p = build(song, pk, plans?.[id === 'real' ? 'real' : 'clean'] || undefined),
     t = p.tracks,
-    show = (k, on) => Object.assign(t[k], { hide: !on, mute: !on }),
-    band = ['piano', 'guitar', 'other', 'bass'],
-    e = (k) => {
-      const c = p.clips.filter((x) => x.tr === k && x.src != null);
-      return c.length
-        ? Math.max(...c.map((x) => Math.max(...song.energy[k].slice(Math.floor(x.src), Math.ceil(x.src + x.len)))))
-        : -99;
-    };
+    dj = id === 'dj' || id === 'kick',
+    show = (k, on) => Object.assign(t[k], { hide: !on, mute: !on });
   for (const k in t) show(k, false);
+  p.clips = p.clips.filter((c) => c.tr !== 'fx');
   show('vocals', true);
-  if (id === 'real') for (const k of band) (show(k, true), Object.assign(t[k], { vol: 0, pan: 0, rev: 0, dly: 0, lp: 1, hp: 0 }));
-  else if (e('piano') > -28) (show('piano', true), (t.piano.lp = 0.97));
-  else (show('guitar', true), show('other', true));
-  if (id === 'bass') (show('sub', true), (t.sub.vol = -7));
+  if (id === 'real')
+    for (const k of ['piano', 'guitar', 'other', 'bass'])
+      (show(k, true), Object.assign(t[k], { vol: 0, pan: 0, rev: 0, dly: 0, lp: 1, hp: 0 }));
+  else show('strings', true);
+  t.piano.lp = 0.97;
+  t.sub.vol = -7;
+  if (dj) {
+    show('hold', true);
+    show('sub', true);
+    t.strings.vol = -9;
+    putFx(p, 'rise', true, 3);
+    putFx(p, 'impact', true, 5);
+  }
+  beat(p, id === 'kick');
   Object.assign(t.vocals, { lp: 1, rev: id === 'real' ? 0.15 : 0.3, dly: 0.3 });
   Object.assign(p.master, { vol: id === 'real' ? -6 : -4, room: 0.14, echo: 0, wobble: 0, warm: 0 });
+  Object.assign(p, { swing: 0, duck: 8, pump: dj ? 0.75 : 0, feel: id });
   p.filter = [
     [0, 1],
     [p.end, 1],
   ];
-  p.feel = id;
   if (keep) for (const k of ['bpm', 'key', 'voice', 'title']) p[k] = keep[k];
   return p;
 }

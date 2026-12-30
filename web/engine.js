@@ -11,6 +11,9 @@ export const TRACKS = [
   ['other', 'Other', 'audio', '#6fbf8f'],
   ['bass', 'Bass', 'audio', '#8d7be0'],
   ['drums', 'Drums', 'audio', '#b0876a'],
+  ['hold', 'Held synth', 'notes', '#e8a13a'],
+  ['strings', 'Strings', 'notes', '#d98a6a'],
+  ['zither', 'Guzheng', 'notes', '#b7c46a'],
   ['pad', 'Pad', 'notes', '#4fb5b0'],
   ['saw', 'Supersaw', 'notes', '#ff8a5c'],
   ['pluck', 'Pluck', 'notes', '#8fd16a'],
@@ -30,7 +33,21 @@ export const TRACKS = [
 }));
 export const T = Object.fromEntries(TRACKS.map((t) => [t.id, t]));
 export const KIT = ['kick', 'snare', 'snap', 'hat', 'shaker'];
-const PUMP = new Set(['piano', 'guitar', 'other', 'pad', 'saw', 'pluck', 'bells', 'chops']);
+const PUMP = new Set([
+  'piano',
+  'guitar',
+  'other',
+  'bass',
+  'sub',
+  'hold',
+  'strings',
+  'zither',
+  'pad',
+  'saw',
+  'pluck',
+  'bells',
+  'chops',
+]);
 export const db = (v) => 10 ** (v / 20);
 export const cut = (v) => 120 * (20000 / 120) ** v; // knob 0..1 -> Hz
 export const barSec = (p) => 240 / p.bpm;
@@ -183,8 +200,24 @@ export class Assets {
   find(stem, a, b) {
     return this.regions.find((r) => r.stem === stem && r.a <= a + 1e-4 && r.b >= b - 1e-4);
   }
+  async kitFiles(p) {
+    // recorded notes and effects in web/kit, read the first time something needs them
+    this.meta ??= await (await fetch('/kit/kit.json')).json();
+    this.smp ??= {};
+    const want = ['strings', 'zither'].filter((k) => !p.tracks[k].hide).flatMap((k) => this.meta[k].map((n) => k + n[0]));
+    if (!p.tracks.fx.hide) want.push(...p.clips.filter((c) => this.meta.fx[c.fx]).map((c) => c.fx));
+    await Promise.all(
+      [...new Set(want)].map(async (n) => {
+        if (this.smp[n]) return;
+        const r = await fetch(`/kit/${n}.flac`);
+        if (!r.ok) throw new Error(`Could not read ${n}`);
+        this.smp[n] = await new OfflineAudioContext(2, 1, SR).decodeAudioData(await r.arrayBuffer());
+      }),
+    );
+  }
   async ensure(p) {
     this.use(p);
+    await this.kitFiles(p);
     const need = [],
       want = p.clips
         .filter((c) => T[c.tr].kind === 'audio' && !p.tracks[c.tr].hide)
@@ -419,6 +452,24 @@ export class Graph {
       n.start(t, h.a - r.a, h.b - h.a);
       return;
     }
+    if (tr === 'strings' || tr === 'zither') {
+      // the nearest recorded note, retuned; strings loop inside their steady part, so they hold as long as the chord does
+      const w = midi + p.key + (song.tune || 0),
+        q = this.A.meta?.[tr].reduce((a, b) => (Math.abs(b[0] - w) < Math.abs(a[0] - w) ? b : a)),
+        b = q && this.A.smp[tr + q[0]];
+      if (!b) return;
+      const n = new AudioBufferSourceNode(c, { buffer: b, playbackRate: 2 ** ((w - q[0] - q[1] / 100) / 12) }),
+        held = tr === 'strings';
+      if (held) Object.assign(n, { loop: true, loopStart: q[2], loopEnd: q[3] });
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(v, t + (held ? 0.09 : 0.003));
+      if (held) g.gain.setTargetAtTime(0, t + d - 0.02, 0.11);
+      n.connect(g).connect(out);
+      this._keep(n, g);
+      n.start(t, held ? 0.12 : 0);
+      n.stop(t + (held ? d + 0.7 : 2.6));
+      return;
+    }
     const osc = (type, fr, lv, det = 0, pan = 0) => {
       const o = new OscillatorNode(c, { type, frequency: fr, detune: det }),
         a = new GainNode(c, { gain: lv });
@@ -428,7 +479,26 @@ export class Graph {
       os.push(o);
       return a;
     };
-    if (tr === 'pad') {
+    if (tr === 'hold') {
+      // organ-like: full level from the first moment to the last
+      for (const [det, pan] of [
+        [-6, -0.6],
+        [6, 0.6],
+      ])
+        for (const [h, l] of [
+          [1, 0.34],
+          [2, 0.24],
+          [3, 0.1],
+          [4, 0.09],
+          [6, 0.035],
+        ])
+          osc('sine', f * h, l, det, pan);
+      osc('sawtooth', f, 0.07);
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(v * 0.36, t + 0.02);
+      g.gain.setTargetAtTime(0, t + d - 0.02, 0.03);
+      end = t + d + 0.25;
+    } else if (tr === 'pad') {
       osc('sawtooth', f, 0.3, -8, -0.7);
       osc('sawtooth', f, 0.3, 8, 0.7);
       osc('triangle', f, 0.4);
@@ -565,6 +635,14 @@ export class Graph {
           n.connect(g).connect(this.S.fx.in);
           this._keep(n, g);
           n.start(at(s));
+        } else if (this.A.meta?.fx[k.fx]) {
+          const b = this.A.smp[k.fx];
+          if (!b) continue;
+          const g = new GainNode(c, { gain: db(k.gain || 0) }),
+            n = new AudioBufferSourceNode(c, { buffer: b });
+          n.connect(g).connect(this.S.fx.in);
+          this._keep(n, g);
+          n.start(Math.max(now, at(s)), (s - k.at) * bs);
         } else this.rise(p, song, k, Math.max(now, at(s)), at(e), (s - k.at) / k.len);
         continue;
       }
@@ -632,7 +710,7 @@ export class Graph {
               this.hit(row, tm, v, p);
               if (row === 'kick' && !p.tracks.kit.mute && !p.tracks.kit.hide) {
                 const q = this.pump.gain;
-                q.setTargetAtTime(1 - 0.42 * v * p.pump, tm, 0.012);
+                q.setTargetAtTime(1 - 0.75 * v * p.pump, tm, 0.012);
                 q.setTargetAtTime(1, tm + 0.09, 0.13);
               }
             });
@@ -657,12 +735,13 @@ export class Graph {
       }
     }
     if (p.pump > 0 && (p.tracks.kit.hide || p.tracks.kit.mute)) {
-      // no kick to duck to: breathe on every beat instead
-      const q = this.pump.gain;
-      for (let i = Math.ceil(a * 4 - 1e-6); i / 4 < Math.min(b, p.end) - 1e-6; i++) {
-        const tm = at(i / 4);
+      // no kick to duck to: dip where the kicks would be instead
+      const q = this.pump.gain,
+        D = p.duck || 4;
+      for (let i = Math.ceil(a * D - 1e-6); i / D < Math.min(b, p.end) - 1e-6; i++) {
+        const tm = at(i / D);
         q.setTargetAtTime(1 - 0.75 * p.pump, tm, 0.012);
-        q.setTargetAtTime(1, tm + 0.09, 0.2);
+        q.setTargetAtTime(1, tm + 0.09, D > 4 ? 0.12 : 0.2);
       }
     }
     const pts = p.filter,

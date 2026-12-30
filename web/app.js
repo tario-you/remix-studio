@@ -1,7 +1,7 @@
 import { TRACKS, T, SR, FPS, Assets, Player, renderMix, barSec, variant } from './engine.js';
-import { FEELS, feel, stutter, unstutter } from './remix.js';
+import { FEELS, feel, stutter, unstutter, putFx, beat } from './remix.js';
 import { layout, paint, overlay, barAt, xOf, rows } from './view.js';
-import { SOUNDS, MORE } from './sounds.js';
+import { DJ, SOUNDS, MORE } from './sounds.js';
 const $ = (s) => document.querySelector(s),
   cv = $('#c'),
   cx = cv.getContext('2d', { alpha: false }),
@@ -162,7 +162,13 @@ const pickPats = () => {
     find = (tr) => !S.p.tracks[tr].hide && k.find((x) => S.p.pats[x].tr === tr);
   if (!S.p.pats[S.beat]) S.beat = k.find((x) => S.p.pats[x].kind === 'steps');
   if (!S.p.pats[S.pat] || S.p.tracks[S.p.pats[S.pat].tr].hide)
-    S.pat = find('bells') || find('pad') || find('sub') || k.find((x) => S.p.pats[x].kind === 'notes');
+    S.pat =
+      find('hold') ||
+      find('strings') ||
+      find('bells') ||
+      find('pad') ||
+      find('sub') ||
+      k.find((x) => S.p.pats[x].kind === 'notes');
 };
 const newId = () => `u${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`;
 
@@ -180,7 +186,14 @@ async function open(song) {
   S.plans = plan.ok ? await plan.json() : null;
   const have = await fetch(`${b}/remix.json`);
   S.p = have.ok ? await have.json() : null;
-  if (S.p?.v !== 2) S.p = fresh('bass');
+  if (S.p?.v !== 2) S.p = fresh('dj');
+  if (!S.p.tracks.hold) {
+    // saved before these sounds existed: add them, switched off
+    const n = fresh('strings');
+    for (const k of ['hold', 'strings', 'zither']) S.p.tracks[k] = { ...n.tracks[k], hide: true, mute: true };
+    S.p.clips.push(...n.clips.filter((c) => ['hold', 'strings', 'zither'].includes(c.tr)).map((c) => ({ ...c, id: `n${c.id}` })));
+    S.p.pats = { ...n.pats, ...S.p.pats };
+  }
   if (S.p.loop.b - S.p.loop.a < 1) S.p.loop = { on: false, a: 1, b: 9 };
   undo = [];
   redo = [];
@@ -293,7 +306,7 @@ export async function exportMp4() {
       V.bar = Math.min(p.end, p.from + Math.max(0, i / FPS - 0.02) / bs);
       const on = (tr) => !p.tracks[tr].hide && p.clips.findLast((c) => c.tr === tr && V.bar >= c.at && V.bar < c.at + c.len)?.pat;
       V.beat = on('kit') || V.beat;
-      V.pat = on('chops') || on('pluck') || on('bells') || on('pad') || V.pat;
+      V.pat = on('chops') || on('pluck') || on('bells') || on('hold') || on('strings') || on('pad') || V.pat;
       const kk = `${V.beat}|${V.pat}`;
       if (kk !== key) {
         key = kk;
@@ -432,7 +445,7 @@ const hearFeel = (id) => () => {
   return only(p, at - 0.3, at + 4);
 };
 const example = (row, fn) => async () => {
-  const p = fresh('duo', S.p),
+  const p = fresh('strings', S.p),
     sec = p.sections.find((s) => s.name === 'Last hook') || p.sections[0],
     a = sec.at,
     b = a + 2,
@@ -444,11 +457,18 @@ const example = (row, fn) => async () => {
     b,
     song: S.song,
     voice: S.peaks.subarray(0, S.song.peaks),
+    show,
+    fx: (n) => putFx(p, n, true, 14),
+    beat: () => {
+      beat(p, true);
+      p.clips = p.clips.filter((c) => c.tr !== 'kit').concat({ id: 'xk', tr: 'kit', at: a, len: b - a, pat: 'beat-dj', src: 0 });
+    },
     mute: (tr) => {
       p.tracks[tr].mute = true;
     },
     put(tr, vol) {
       show(tr, vol);
+      p.duck = 8;
       const pat = tr === 'kit' ? 'beat-full' : `${tr}-${name}`;
       if (!p.pats[pat]) return;
       p.clips = p.clips.filter((c) => c.tr !== tr).concat({ id: `x${tr}`, tr, at: a, len: b - a, pat, src: 0 });
@@ -542,10 +562,18 @@ function list() {
     i.setAttribute('role', 'switch');
     i.setAttribute('aria-label', `${a.name} in the remix`);
     const t = p.tracks[a.track];
-    i.checked = a.stutter ? p.clips.some((c) => c.st) : !t.hide && !t.mute;
+    i.checked = a.stutter
+      ? p.clips.some((c) => c.st)
+      : a.fx
+        ? p.clips.some((c) => c.fx === a.fx)
+        : a.beat
+          ? !p.tracks.kit.hide && !p.tracks.kit.mute && p.clips.some((c) => c.pat === 'beat-dj')
+          : !t.hide && !t.mute;
     i.onchange = () => {
       mark();
       if (a.stutter) i.checked ? stutter(p, S.song, S.peaks.subarray(0, S.song.peaks)) : unstutter(p);
+      else if (a.fx) putFx(p, a.fx, i.checked, a.fx === 'riser' ? 0 : 6);
+      else if (a.beat) beat(p, i.checked);
       else Object.assign(t, { mute: !i.checked, hide: !i.checked });
       pickPats();
       touched();
@@ -570,6 +598,9 @@ function list() {
       };
       return line(f.id, f.name, f.why, [btn(`${f.id}:0`, 'Play', f.name, hearFeel(f.id))], u);
     }),
+    el('h2', '', 'From Chinese DJ songs'),
+    el('p', 'lead', 'Play it on your chorus. Switch it on to put it in the remix.'),
+    ...DJ.map(sound),
     el('h2', '', 'Hear a sound'),
     el('p', 'lead', 'Play it on your chorus. Switch it on or slide it up to put it in the remix.'),
     ...SOUNDS.map(sound),
@@ -672,7 +703,7 @@ const down = {
   async reset() {
     const r = await fetch(`songs/${id}/remix.default.json`);
     mark();
-    S.p = r.ok ? await r.json() : fresh('bass');
+    S.p = r.ok ? await r.json() : fresh('dj');
     pickPats();
     resized();
     touched();
@@ -1129,7 +1160,7 @@ requestAnimationFrame(frame);
 window.studio = {
   example,
   hearFeel,
-  sounds: [...SOUNDS, ...MORE],
+  sounds: [...DJ, ...SOUNDS, ...MORE],
   S,
   exportMp4,
   render: (o) => renderMix(o || S.p, S.song, player.A),

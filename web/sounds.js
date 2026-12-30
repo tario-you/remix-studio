@@ -1,9 +1,55 @@
 // Every sound in the panel: what it is called, what it does, how to hear it, and what its switch or slider changes.
 // hear: [label, (project, x) => ...] turns a bare voice + piano chorus into an example, stronger than you would mix it.
-import { stutter } from './remix.js';
+import { stutter, putFx } from './remix.js';
 const set = (o) => (p) => Object.assign(p.master, o);
 const layer = (tr, vol) => (p, x) => x.put(tr, vol);
 
+// what twelve slowed Chinese DJ hits have in common, then the free recordings that match
+export const DJ = [
+  {
+    name: 'Held synth',
+    why: 'Organ-like chords that never die off. In 12 of 12 songs.',
+    track: 'hold',
+    hear: [['Play', (p, x) => (x.mute('strings'), x.put('hold', -3))]],
+  },
+  {
+    name: 'Dip on each beat',
+    why: 'The held sounds duck and jump back. In 12 of 12 songs.',
+    amount: { id: 'pump', max: 1 },
+    hear: [['Play', (p, x) => (x.put('hold', -3), x.put('sub', -5), (p.pump = 1))]],
+  },
+  {
+    name: 'DJ kick',
+    why: 'A kick on every beat. In 12 of 12 songs.',
+    beat: true,
+    hear: [['Play', (p, x) => (x.put('hold', -5), x.beat(), (p.pump = 0.8))]],
+  },
+  { name: 'Strings', why: 'Real violins and cellos, held.', track: 'strings', hear: [['Play', () => {}]] },
+  { name: 'Guzheng', why: 'Plucked Chinese-style zither.', track: 'zither', hear: [['Play', layer('zither', -1)]] },
+  {
+    name: 'Guzheng sweep',
+    why: 'A run up the strings into the next part.',
+    fx: 'sweep',
+    hear: [['Play', (p, x) => x.fx('sweep')]],
+    lead: 0.62,
+  },
+  {
+    name: 'Riser',
+    why: 'Rushing air that builds up to the drop.',
+    fx: 'rise',
+    hear: [['Play', (p, x) => x.fx('rise')]],
+    lead: 1.02,
+  },
+  { name: 'Fall', why: 'Air dropping away after the drop.', fx: 'fall', hear: [['Play', (p, x) => x.fx('fall')]] },
+  {
+    name: 'Reverse whoosh',
+    why: 'A quick suck in before the next part.',
+    fx: 'whoosh',
+    hear: [['Play', (p, x) => x.fx('whoosh')]],
+    lead: 0.6,
+  },
+  { name: 'Deep hit', why: 'One low boom right on the drop.', fx: 'impact', hear: [['Play', (p, x) => x.fx('impact')]] },
+];
 export const SOUNDS = [
   { name: 'Pad', why: 'Soft, blurry chords behind everything.', track: 'pad', hear: [['Play', layer('pad', 1)]] },
   { name: 'Supersaw', why: 'Huge, wide, emotional wall of synth.', track: 'saw', hear: [['Play', layer('saw', 5)]] },
@@ -18,13 +64,13 @@ export const SOUNDS = [
   {
     name: 'Riser + drop',
     why: 'Tension builds, then everything hits.',
-    track: 'fx',
+    fx: 'riser',
     hear: [['Play', (p, x) => (x.riser(), x.put('saw', 3), x.put('sub', -2))]],
     lead: 1,
   },
   {
     name: 'Sidechain',
-    why: 'The music ducks on each beat, so it "breathes".',
+    why: 'The proper name for "dip on each beat", up above.',
     amount: { id: 'pump', max: 1 },
     hear: [['Play', (p, x) => ((p.pump = 1), x.put('pad', 2), x.put('saw', 3))]],
   },
@@ -34,7 +80,7 @@ export const SOUNDS = [
     amount: { at: 'master', id: 'room', max: 1.1 },
     hear: [
       ['Dry', set({ room: 0 })],
-      ['Wet', (p) => ((p.master.room = 1.1), (p.tracks.vocals.rev = 0.8), (p.tracks.piano.rev = 0.6))],
+      ['Wet', (p) => ((p.master.room = 1.1), (p.tracks.vocals.rev = 0.8), (p.tracks.strings.rev = 0.6))],
     ],
   },
   {
@@ -90,6 +136,12 @@ export const SOUNDS = [
   },
 ];
 export const MORE = [
+  {
+    name: "The song's piano",
+    why: 'The piano from the real song. Each note fades.',
+    track: 'piano',
+    hear: [['Play', (p, x) => (x.mute('strings'), x.show('piano', 0))]],
+  },
   { name: 'Bells', why: 'Clean music-box notes.', track: 'bells', hear: [['Play', layer('bells', -2)]] },
   { name: 'Beat', why: 'New kick, snare and hats.', track: 'kit', hear: [['Play', layer('kit', -3)]] },
   { name: 'Original drums', why: 'The drums from the real song.', track: 'drums', hear: [['Play', layer('drums', 0)]] },
