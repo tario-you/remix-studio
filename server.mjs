@@ -152,7 +152,12 @@ function stretch(r, id, u) {
     use = (u.searchParams.get('use') || '').split(',').filter((x) => /^\w+:[\d.]+:[\d.]+$/.test(x)),
     rd = path.join(d, v, 'ready');
   r.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
-  if (fs.existsSync(rd) && fs.existsSync(path.join(d, v, 'harmony.pcm')) && (fs.readFileSync(rd, 'utf8') === 'all' || jobs.has(id + v))) return r.end('Ready\n');
+  if (
+    fs.existsSync(rd) &&
+    fs.existsSync(path.join(d, v, 'harmony.pcm')) &&
+    (fs.readFileSync(rd, 'utf8') === 'all' || jobs.has(id + v))
+  )
+    return r.end('Ready\n');
   let j = jobs.get(id + v);
   if (!j) {
     for (const [k, o] of jobs)
