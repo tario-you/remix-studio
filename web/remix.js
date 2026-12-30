@@ -1,3 +1,4 @@
+import { linked } from './engine.js';
 // Turns a prepared song into a layered, slowed project. build(song, vocalPeaks, plan?) -> project
 const seqId = () => {
   let n = 0;
@@ -402,10 +403,10 @@ export function build(song, pk, plan = autoPlan(song)) {
 
 // places to start from. `plans` is the song's own plan.json, when it has one
 export const FEELS = [
+  { id: 'real', name: 'The real song, slowed', why: 'Its own music, played slower like a record. No drums. Nothing added.' },
   { id: 'one', name: 'Voice + one low note', why: 'Just the voice, slowed, over one soft held note at a time.' },
   { id: 'dj', name: 'DJ style, no drums', why: 'Held synth, strings and bass that dip on each beat.' },
   { id: 'kick', name: 'DJ style with the kick', why: 'The same, plus the kick Douyin remixes use.' },
-  { id: 'real', name: 'The real song, just slowed', why: 'Nothing added. Drums out.' },
 ];
 // risers, falls and hits go where one part turns into the next
 export const FX = { rise: 3.967, whoosh: 1.17, sweep: 2.428, fall: 0, impact: 0 }; // seconds from the start of the sound to its peak
@@ -498,7 +499,6 @@ export function feel(id, song, pk, plans, keep) {
   for (const k in t) show(k, false);
   p.clips = p.clips.filter((c) => c.tr !== 'fx');
   show('vocals', true);
-  if (id === 'real' && song.stems.includes('air')) show('air', true);
   if (id === 'real')
     for (const k of ['piano', 'guitar', 'other', 'bass'])
       (show(k, true), Object.assign(t[k], { vol: 0, pan: 0, rev: 0, dly: 0, lp: 1, hp: 0 }));
@@ -523,7 +523,9 @@ export function feel(id, song, pk, plans, keep) {
     [0, 1],
     [p.end, 1],
   ];
+  p.tape = keep ? !!keep.tape : true;
   if (keep) for (const k of ['bpm', 'key', 'voice', 'title']) p[k] = keep[k];
+  else linked(p, song, Math.round(song.bpm * 0.875));
   return p;
 }
 

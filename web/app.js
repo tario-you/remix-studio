@@ -1,4 +1,4 @@
-import { TRACKS, T, SR, FPS, Assets, Player, renderMix, barSec, variant } from './engine.js';
+import { TRACKS, T, SR, FPS, Assets, Player, renderMix, barSec, variant, linked } from './engine.js';
 import { FEELS, feel, stutter, unstutter, putFx, beat } from './remix.js';
 import { layout, paint, overlay, barAt, xOf, rows } from './view.js';
 import { DJ, SOUNDS, MORE } from './sounds.js';
@@ -104,7 +104,8 @@ const stretched = async (p) => {
     w = wants(p),
     k = `${id} ${v} ${w}`;
   if (asked.has(k)) return;
-  const [b, key, o] = v.split('_'),
+  if (p.tape && !w.includes('harmony')) return void asked.add(k); // the recording as it is
+  const [b, key, o] = p.tape ? [S.song.bpm, 0, 0] : v.split('_'),
     r = await fetch(`/api/songs/${id}/stretch?bpm=${b}&key=${key}&voice=${o}&${w}`, { method: 'POST' }),
     rd = r.body.pipeThrough(new TextDecoderStream()).getReader();
   let all = '';
@@ -127,7 +128,8 @@ const stretched = async (p) => {
   asked.add(k);
   if (player.A.v === v) ((player.A.regions = []), player.A.rev.clear()); // what was read before may have gaps where the new parts are
 };
-let resume = null, // the bar to carry on from once the new pitch or speed is ready
+let speedT = null,
+  resume = null, // the bar to carry on from once the new pitch or speed is ready
   tuneT;
 const retune = () => {
   if (player.playing) {
@@ -213,8 +215,8 @@ async function open(song) {
   S.plans = plan.ok ? await plan.json() : null;
   const have = await fetch(`${b}/remix.json`);
   S.p = have.ok ? await have.json() : null;
-  if (S.p?.v !== 2) S.p = fresh('one');
-  const n = fresh('one'),
+  if (S.p?.v !== 2) S.p = fresh('real');
+  const n = fresh('real'),
     add = TRACKS.map((t) => t.id).filter((k) => !S.p.tracks[k]);
   if (add.length) {
     // saved before these sounds existed: add them, switched off
@@ -523,13 +525,14 @@ const example = (row, fn) => async () => {
       // the same words sung by a bigger or smaller person
       const c = p.clips.find((c) => c.tr === 'vocals'),
         sb = 240 / S.song.bpm,
-        R = S.song.bpm / p.bpm,
+        R = p.tape ? 1 : S.song.bpm / p.bpm,
+        [bpm, key] = p.tape ? [S.song.bpm, 0] : [p.bpm, p.key],
         lo = +(S.song.t0 + c.src * sb - 0.1).toFixed(2),
         hi = +(S.song.t0 + (c.src + c.len) * sb + 0.1).toFixed(2),
         stem = `take${by}`;
       player.A.use(p);
       if (!player.A.find(stem, lo * R, hi * R)) {
-        const r = await fetch(`/api/songs/${id}/take?bpm=${p.bpm}&key=${p.key}&voice=${p.voice + by}&a=${lo}&b=${hi}`, {
+        const r = await fetch(`/api/songs/${id}/take?bpm=${bpm}&key=${key}&voice=${p.voice + by}&a=${lo}&b=${hi}`, {
           method: 'POST',
         });
         if (!r.ok) throw new Error('That voice did not render');
@@ -668,26 +671,73 @@ function list() {
       w.append(s, v, ...(lo < 0 ? [] : [off]));
       return w;
     },
+    speed = () => {
+      const w = el('label', 'amt'),
+        s = el('input'),
+        v = el('output', 'wide'),
+        show = () => {
+          const d = Math.abs(p.key).toFixed(1);
+          v.textContent = `${Math.round((p.bpm / S.song.bpm) * 100)}%${d === '0.0' ? '' : `, ${d} ${p.key < 0 ? 'lower' : 'higher'}`}`;
+        };
+      Object.assign(s, { type: 'range', min: 60, max: 110, step: 0.5 });
+      s.value = (p.bpm / S.song.bpm) * 100;
+      s.setAttribute('aria-label', 'Speed and pitch');
+      s.onpointerdown = mark;
+      s.oninput = () => {
+        linked(p, S.song, (S.song.bpm * s.value) / 100);
+        show();
+        dirty = true;
+        speedT ??= setTimeout(() => {
+          speedT = null;
+          touched();
+        }, 90); // heard while you drag
+      };
+      show();
+      w.append(s, v);
+      return w;
+    },
+    apart = (() => {
+      const w = el('label', 'sw'),
+        i = el('input');
+      Object.assign(i, { type: 'checkbox', checked: !p.tape });
+      i.setAttribute('role', 'switch');
+      i.setAttribute('aria-label', 'Pitch on its own');
+      i.onchange = () => {
+        mark();
+        p.tape = !i.checked;
+        if (p.tape) linked(p, S.song, clamp(p.bpm, ...speeds()));
+        else Object.assign(p, { bpm: Math.round(p.bpm), key: Math.round(p.key), voice: 0 });
+        touched();
+        list();
+      };
+      w.append(i);
+      return w;
+    })(),
     V = p.tracks.vocals,
     k = p.key,
     air = S.song.stems.includes('air') && p.tracks.air,
     adjust = [
       el('h2', '', 'Adjust'),
-      row(
-        'Pitch',
-        'The voice and the notes together.',
-        stepper('key', 'Lower', 'Higher', k ? `${k > 0 ? '+' : '−'}${Math.abs(k)}` : 'Original'),
-      ),
-      row(
-        'Tone',
-        'Same notes, deeper or lighter voice.',
-        stepper('voice', 'Deeper', 'Lighter', p.voice ? `${p.voice > 0 ? '+' : '−'}${Math.abs(p.voice)}` : 'Original'),
-      ),
-      row(
-        'Speed',
-        'Compared with the real song.',
-        stepper('bpm', 'Slower', 'Faster', `${Math.round((p.bpm / S.song.bpm) * 100)}%`),
-      ),
+      ...(p.tape
+        ? [row('Speed and pitch', 'Slower is also lower, like a record.', speed())]
+        : [
+            row(
+              'Pitch',
+              'The voice and the notes together.',
+              stepper('key', 'Lower', 'Higher', k ? `${k > 0 ? '+' : '−'}${Math.abs(k)}` : 'Original'),
+            ),
+            row(
+              'Tone',
+              'Same notes, deeper or lighter voice.',
+              stepper('voice', 'Deeper', 'Lighter', p.voice ? `${p.voice > 0 ? '+' : '−'}${Math.abs(p.voice)}` : 'Original'),
+            ),
+            row(
+              'Speed',
+              'Compared with the real song.',
+              stepper('bpm', 'Slower', 'Faster', `${Math.round((p.bpm / S.song.bpm) * 100)}%`),
+            ),
+          ]),
+      row('Pitch on its own', 'Change speed and pitch apart. Makes the voice a bit blurry.', apart),
     ];
   if (air) {
     const w = el('label', 'sw'),
@@ -811,12 +861,14 @@ const mutate = (fn, hard = true) => {
   touched(hard);
 };
 const TUNE = { bpm: [40, 160, 3], key: [-8, 10, 1], voice: [-5, 7, 0.5] };
+const speeds = () => [S.song.bpm * 0.6, S.song.bpm * 1.1];
 const nudge = (k, d) => {
   const [lo, hi, st] = TUNE[k],
     v = clamp(S.p[k] + d * st, lo, hi);
   if (v === S.p[k]) return;
   mark();
-  S.p[k] = v;
+  if (S.p.tape) linked(S.p, S.song, clamp(k === 'key' ? S.song.bpm * 2 ** ((S.p.key + d / 2) / 12) : v, ...speeds()));
+  else S.p[k] = v;
   touched();
   list();
 };
@@ -853,7 +905,7 @@ const down = {
   async reset() {
     const r = await fetch(`songs/${id}/remix.default.json`);
     mark();
-    S.p = r.ok ? await r.json() : fresh('one');
+    S.p = r.ok ? await r.json() : fresh('real');
     pickPats();
     resized();
     touched();
@@ -865,7 +917,9 @@ const down = {
     mark();
     return {
       move: (m) => {
-        S.p[h.p] = clamp(Math.round((v + ((y - m.offsetY) / 150) * a) / st) * st, lo, hi);
+        const w = clamp(Math.round((v + ((y - m.offsetY) / 150) * a) / st) * st, lo, hi);
+        if (S.p.tape) linked(S.p, S.song, clamp(h.p === 'key' ? S.song.bpm * 2 ** (w / 12) : w, ...speeds()));
+        else S.p[h.p] = w;
         list();
         dirty = true;
       },

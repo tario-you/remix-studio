@@ -354,8 +354,8 @@ export function paint(c, S, L, hits) {
     },
     sg = (v) => (v > 0 ? '+' : '') + +v.toFixed(1);
   box('bpm', 'BPM', String(Math.round(p.bpm)), 74, 'Tempo. Drag up or down.');
-  box('key', 'Key', sg(p.key), 72, 'Everything higher or lower, in half steps');
-  box('voice', 'Voice', sg(p.voice), 82, 'Up sounds more like a woman, down more like a man');
+  box('key', 'Key', sg(p.key), 78, 'Everything higher or lower, in half steps');
+  if (!p.tape) box('voice', 'Voice', sg(p.voice), 82, 'Up sounds more like a woman, down more like a man');
   x += 8;
   const mk = [
     ['warm', 'Warm', p.master.warm],

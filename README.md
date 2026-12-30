@@ -24,8 +24,8 @@ Open http://localhost:4317 in Chrome and drop a song on the page. The first song
 
 1. Splits it into vocals, piano, guitar, bass, drums and the rest, and takes the echo out of the voice into its own layer.
 2. Finds the tempo, the chords and the hook.
-3. Slows it to 75% and leaves the voice at its own pitch.
-4. Starts on the hook with just the voice, slowed at its own pitch, over one soft low note at a time that follows the song's own chords.
+3. Plays it at 87.5%, like a record: slower and lower together, so nothing is re-made and the voice stays sharp.
+4. Starts on the hook with the song's own music and no drums.
 
 It starts clean on purpose. Held synth, strings, 808, guzheng, risers, a DJ kick, pad, supersaw, plucks, vocal chops, stutter, harmony, a beat and more are in the **Sounds** panel, each with a play button so you can hear it first.
 
@@ -37,9 +37,9 @@ Then you change what you want and press **Export MP4**. The video is the studio 
 |---|---|
 | Space | Play or pause |
 | Drag BPM, Key or Voice up and down | Change speed, pitch, or how male or female the voice sounds, each on its own |
-| **Adjust**, or the sliders beside each track | Pitch, tone, speed, reverb, echo and volume. Every effect starts off |
+| **Adjust**, or the sliders beside each track | One slider for speed and pitch, heard as you drag, plus reverb, echo and volume. **Pitch on its own** changes speed, pitch and tone apart, but softens the voice. Every effect starts off |
 | **Sounds** | Press play to hear a sound on your song's chorus, then switch it on or slide it up to keep it |
-| **Pick the feel** | Hear the voice over one low note, DJ style with or without the kick, or the song just slowed, and start from the one you like |
+| **Pick the feel** | Hear the real song slowed, the voice over one low note, or DJ style with or without the kick, and start from the one you like |
 | Drag a clip, or its edge | Move it, or make it longer or shorter |
 | Shift-drag a clip | Copy it |
 | S | Split the selected clip at the playhead |
@@ -57,7 +57,7 @@ Each remix is one file, `songs/<id>/remix.json`: clips, notes, mixer and effects
 
 - Tested on an Apple silicon Mac with Chrome. Linux should work; Windows is untested.
 - Songs need a steady tempo in 4/4.
-- A new speed, pitch or tone takes a few seconds to render. The pitches either side are then made ahead, so the next click is instant.
+- With **Pitch on its own**, a new speed, pitch or tone takes a few seconds to render. The pitches either side are then made ahead, so the next click is instant.
 - Use music you have the right to use. Sharing a remix of someone else's song may need their permission.
 
 ## Built with

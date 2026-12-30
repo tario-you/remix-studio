@@ -53,7 +53,10 @@ const PUMP = new Set([
 export const db = (v) => 10 ** (v / 20);
 export const cut = (v) => 120 * (20000 / 120) ** v; // knob 0..1 -> Hz
 export const barSec = (p) => 240 / p.bpm;
-export const variant = (p) => `${+p.bpm.toFixed(2)}_${+p.key.toFixed(2)}_${+p.voice.toFixed(2)}`;
+// tape: the recording itself played slower, so it also gets lower, like a record. Nothing is re-made, so nothing smears.
+// Otherwise the stems are stretched, which moves speed and pitch apart but softens the voice.
+export const linked = (p, song, bpm) => Object.assign(p, { bpm, key: 12 * Math.log2(bpm / song.bpm), voice: 0 });
+export const variant = (p) => (p.tape ? 'tape' : `${+p.bpm.toFixed(2)}_${+p.key.toFixed(2)}_${+p.voice.toFixed(2)}`);
 const rng = (s) => () => {
   s = (s + 0x6d2b79f5) | 0;
   let t = Math.imul(s ^ (s >>> 15), 1 | s);
@@ -189,8 +192,8 @@ export class Assets {
     this.v = v;
     this.regions = [];
     this.rev.clear();
-    this.srcBar = 240 / p.bpm;
-    const R = this.song.bpm / p.bpm;
+    const R = p.tape ? 1 : this.song.bpm / p.bpm;
+    this.srcBar = (240 / this.song.bpm) * R;
     this.t0 = this.song.t0 * R;
     this.dur = this.song.dur * R;
     const c = this.song.chop;
@@ -198,6 +201,13 @@ export class Assets {
   }
   sec(b) {
     return this.t0 + b * this.srcBar;
+  }
+  rate(p) {
+    return p.tape ? p.bpm / this.song.bpm : 1;
+  }
+  file(stem) {
+    if (this.v !== 'tape') return `${this.base}/${this.v}/${stem}.pcm`;
+    return stem === 'harmony' ? `${this.base}/${this.song.bpm}_0_0/harmony.pcm` : `${this.base}/${stem}.pcm`;
   }
   find(stem, a, b) {
     return this.regions.find((r) => r.stem === stem && r.a <= a + 1e-4 && r.b >= b - 1e-4);
@@ -239,7 +249,7 @@ export class Assets {
       need.map(async (n) => {
         const f0 = Math.round(n.a * SR),
           f1 = Math.round(n.b * SR);
-        const r = await fetch(`${this.base}/${this.v}/${n.stem}.pcm`, { headers: { Range: `bytes=${f0 * 4}-${f1 * 4 - 1}` } });
+        const r = await fetch(this.file(n.stem), { headers: { Range: `bytes=${f0 * 4}-${f1 * 4 - 1}` } });
         if (!r.ok) throw new Error(`Could not read ${n.stem}`);
         const s = new Int16Array(await r.arrayBuffer()),
           L = new Float32Array(s.length >> 1),
@@ -444,7 +454,7 @@ export class Graph {
       const h = this.A.chop,
         r = h && this.A.find('vocals', h.a, h.b);
       if (!r) return;
-      const n = new AudioBufferSourceNode(c, { buffer: r.buf, playbackRate: 2 ** ((midi - h.midi) / 12) }),
+      const n = new AudioBufferSourceNode(c, { buffer: r.buf, playbackRate: 2 ** ((midi - h.midi) / 12) * this.A.rate(p) }),
         L = Math.min(d, (h.b - h.a) / n.playbackRate.value - 0.03);
       g.gain.setValueAtTime(0, t);
       g.gain.linearRampToValueAtTime(v * 1.5, t + 0.012);
@@ -655,7 +665,7 @@ export class Graph {
         if (!starts) continue;
         const o = s - k.at,
           g = new GainNode(c, { gain: 0 }),
-          n = new AudioBufferSourceNode(c),
+          n = new AudioBufferSourceNode(c, { playbackRate: t.kind === 'audio' ? this.A.rate(p) : 1 }),
           t0 = Math.max(now, at(s)),
           t1 = at(e),
           fi = Math.max(0.004, k.fi || 0),
