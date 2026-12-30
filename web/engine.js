@@ -3,6 +3,7 @@ export const SR = 44100,
   FPS = 30;
 export const TRACKS = [
   ['vocals', 'Vocals', 'audio', '#e0705f'],
+  ['harmony', 'Harmony', 'audio', '#f0a08e'],
   ['ghost', 'Reverse', 'audio', '#c78bd0'],
   ['chops', 'Vocal chops', 'notes', '#ea86b6'],
   ['piano', 'Piano', 'audio', '#5fa8d3'],
@@ -25,6 +26,7 @@ export const TRACKS = [
   kind,
   color,
   stem: kind === 'audio' ? (id === 'ghost' ? 'vocals' : id) : null,
+  peak: id === 'harmony' || id === 'ghost' ? 'vocals' : id,
 }));
 export const T = Object.fromEntries(TRACKS.map((t) => [t.id, t]));
 export const KIT = ['kick', 'snare', 'snap', 'hat', 'shaker'];
@@ -136,11 +138,11 @@ function makeSounds() {
   // a soft, dark room
   const ir = [0, 1].map(() => {
     let l = 0;
-    return gen(2.8, (t) => {
+    return gen(1.9, (t) => {
       if (t < 0.028) return 0;
       const k = 0.42 * Math.exp(-t * 1.6) + 0.04;
       l += (n() - l) * k;
-      return l * Math.exp(-t * 2.3) * Math.min(1, (t - 0.028) * 18);
+      return l * Math.exp(-t * 3.4) * Math.min(1, (t - 0.028) * 18);
     });
   });
   let e = 0;
@@ -186,7 +188,7 @@ export class Assets {
     const need = [],
       want = p.clips
         .filter((c) => T[c.tr].kind === 'audio' && !p.tracks[c.tr].hide)
-        .map((c) => [T[c.tr].stem, Math.max(0, this.sec(c.src)), Math.min(this.dur, this.sec(c.src + c.len))]);
+        .map((c) => [c.stem || T[c.tr].stem, Math.max(0, this.sec(c.src)), Math.min(this.dur, this.sec(c.src + c.len))]);
     if (this.chop && p.clips.some((c) => c.tr === 'chops')) want.push(['vocals', this.chop.a, this.chop.b]);
     for (const [stem, a, b] of want) {
       const t = { stem };
@@ -197,6 +199,8 @@ export class Assets {
     }
     await Promise.all(
       need.map(async (n) => {
+        for (let i = 0; n.stem === 'harmony' && i < 240 && !(await fetch(`${this.base}/${this.v}/harmony.ok`)).ok; i++)
+          await new Promise((r) => setTimeout(r, 500)); // made last, so the rest can play first
         const f0 = Math.round(n.a * SR),
           f1 = Math.round(n.b * SR);
         const r = await fetch(`${this.base}/${this.v}/${n.stem}.pcm`, { headers: { Range: `bytes=${f0 * 4}-${f1 * 4 - 1}` } });
@@ -213,6 +217,11 @@ export class Assets {
         this.regions.push({ ...n, b: n.a + L.length / SR, buf: buf([L, R]) });
       }),
     );
+  }
+  add(stem, a, raw) {
+    const s = new Int16Array(raw),
+      ch = [0, 1].map((c) => Float32Array.from({ length: s.length >> 1 }, (_, i) => s[2 * i + c] / 32768));
+    this.regions.push({ stem, a, b: a + ch[0].length / SR + 0.02, buf: buf(ch) });
   }
   reversed(stem, a, b) {
     const k = `${stem}:${a.toFixed(3)}:${b.toFixed(3)}`;
@@ -290,8 +299,8 @@ export class Graph {
       p.connect(w).connect(this.revIn);
     });
     this.sweep = F('lowpass', 20000, { Q: 0.7 });
-    this.low = F('lowshelf', 140, { gain: 0 });
-    this.air = F('highshelf', 5200, { gain: 0 });
+    this.dull = F('lowpass', 20000, { Q: 0.5 });
+    this.thin = F('highpass', 10, { Q: 0.5 });
     const wob = new DelayNode(ctx, { delayTime: 0.008, maxDelayTime: 0.05 });
     this.wow = G(0);
     this.flut = G(0);
@@ -307,8 +316,8 @@ export class Graph {
     this.bus
       .connect(this.grit)
       .connect(this.sweep)
-      .connect(this.low)
-      .connect(this.air)
+      .connect(this.dull)
+      .connect(this.thin)
       .connect(wob)
       .connect(glue)
       .connect(this.vol)
@@ -337,8 +346,8 @@ export class Graph {
     const M = p.master;
     set(this.vol.gain, db(M.vol));
     set(this.room.gain, M.room);
-    set(this.low.gain, M.warm * 4);
-    set(this.air.gain, -M.warm * 9);
+    set(this.dull.frequency, cut(1 - M.warm * 0.6));
+    set(this.thin.frequency, 10 * 120 ** (M.thin || 0));
     set(this.echo.gain, M.echo);
     const gk = `${M.grit.toFixed(2)}|${M.crush.toFixed(2)}`;
     if (gk !== this.gk) {
@@ -349,7 +358,7 @@ export class Graph {
         q = M.crush > 0.02 ? 2 ** (9 - 6 * M.crush) : 0;
       for (let i = 0; i < N; i++) {
         let x = (i / (N - 1)) * 2 - 1;
-        if (M.grit > 0.02) x = (Math.tanh(x * d) / Math.tanh(d)) * (1 - M.grit * 0.35);
+        if (M.grit > 0.02) x = (Math.tanh(x * d) / Math.tanh(d)) * (1 - M.grit * 0.6);
         if (q) x = Math.round(x * q) / q;
         c[i] = x;
       }
@@ -455,18 +464,21 @@ export class Graph {
       g.gain.setTargetAtTime(0, t + 0.02, 0.13);
       end = t + 1.1;
     } else if (tr === 'sub') {
+      const beat = !p.tracks.kit.hide && !p.tracks.kit.mute; // punches with a beat, swells in smoothly without one
       const w = (into = new WaveShaperNode(c, {
         curve: (this.sat ??= Float32Array.from({ length: 1025 }, (_, i) => Math.tanh((i / 512 - 1) * 2.6))),
       }));
       w.connect(g);
-      osc('sine', f, 0.8);
+      osc('sine', f, beat ? 0.8 : 0.6);
       const o = os[0];
-      o.frequency.setValueAtTime(f * 1.9, t);
-      o.frequency.exponentialRampToValueAtTime(f, t + 0.05);
+      if (beat) {
+        o.frequency.setValueAtTime(f * 1.9, t);
+        o.frequency.exponentialRampToValueAtTime(f, t + 0.05);
+      }
       g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(v * 0.8, t + 0.006);
+      g.gain.linearRampToValueAtTime(v * (beat ? 0.8 : 0.5), t + (beat ? 0.006 : 0.035));
       g.gain.setTargetAtTime(v * 0.42, t + 0.08, 0.7);
-      g.gain.setTargetAtTime(0, t + d * 0.93, 0.05);
+      g.gain.setTargetAtTime(0, t + d * 0.93, beat ? 0.05 : 0.09);
       end = t + d + 0.35;
     } else {
       osc('sine', f, 0.8);
@@ -592,7 +604,7 @@ export class Graph {
           n.buffer = this.A.reversed(t.stem, A0, A1);
           off = o * this.A.srcBar;
         } else {
-          const r = this.A.find(t.stem, A0, A1);
+          const r = this.A.find(k.stem || t.stem, A0, A1);
           if (!r) continue;
           n.buffer = r.buf;
           off = A0 - r.a + o * this.A.srcBar;
@@ -642,6 +654,15 @@ export class Graph {
                 Math.min(1, k.fi > 0.01 ? (xs - k.at) / k.fi + 0.12 : 1, k.fo > 0.01 ? (k.at + k.len - xs) / k.fo : 1),
             );
           }
+      }
+    }
+    if (p.pump > 0 && (p.tracks.kit.hide || p.tracks.kit.mute)) {
+      // no kick to duck to: breathe on every beat instead
+      const q = this.pump.gain;
+      for (let i = Math.ceil(a * 4 - 1e-6); i / 4 < Math.min(b, p.end) - 1e-6; i++) {
+        const tm = at(i / 4);
+        q.setTargetAtTime(1 - 0.75 * p.pump, tm, 0.012);
+        q.setTargetAtTime(1, tm + 0.09, 0.2);
       }
     }
     const pts = p.filter,
@@ -732,7 +753,7 @@ export class Player {
         this.first = true;
       } else break;
     }
-    if (this.bar() > p.end + 1) {
+    if (this.bar() > p.end + (p.tail ?? 1)) {
       this.stop();
       this.pos = p.from;
       this.onEnd?.();

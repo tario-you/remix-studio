@@ -1,7 +1,7 @@
 import { TRACKS, T, SR, FPS, Assets, Player, renderMix, barSec, variant } from './engine.js';
-import { build } from './remix.js';
+import { FEELS, feel, stutter, unstutter } from './remix.js';
 import { layout, paint, overlay, barAt, xOf, rows } from './view.js';
-import { LAYERS, EFFECTS } from './sounds.js';
+import { SOUNDS, MORE } from './sounds.js';
 const $ = (s) => document.querySelector(s),
   cv = $('#c'),
   cx = cv.getContext('2d', { alpha: false }),
@@ -9,7 +9,8 @@ const $ = (s) => document.querySelector(s),
   q = new URLSearchParams(location.search),
   silent = q.has('silent');
 const S = {
-  tab: 'rack',
+  tab: 'hear',
+  panel: true,
   scroll: 0,
   zoom: 20,
   bar: 0,
@@ -44,18 +45,29 @@ const say = (t, btn, fn) => {
     n.append(b);
   }
 };
+const DOCK = 340,
+  docked = () => S.panel && innerWidth >= 1000, // wide windows keep the panel at the side, narrow ones give it a tab
+  measure = () => {
+    const w = innerWidth - (docked() ? DOCK : 0);
+    L = layout(w, innerHeight, false, S.p, innerWidth < 1000);
+    if (!L[S.tab]) S.tab = L.hear ? 'hear' : 'roll';
+    place();
+    return w;
+  };
+const fresh = (id, keep) => feel(id, S.song, S.peaks.subarray(0, S.song.peaks), S.plans, keep);
 const setFit = () => {
   if (!L) return;
   S.scroll = Math.max(0, S.p.from - 0.3);
   S.zoom = (L.gw - 8) / (S.p.end - S.scroll + 0.3);
 };
 const size = () => {
-  const d = devicePixelRatio || 1;
+  const d = devicePixelRatio || 1,
+    w = measure();
   for (const c of [cv, back]) {
-    c.width = innerWidth * d;
+    c.width = w * d;
     c.height = innerHeight * d;
   }
-  L = layout(innerWidth, innerHeight, false, S.p ? rows(S.p).length + 1 : 16);
+  cv.style.width = `${w}px`;
   if (S.p && fitted) setFit();
   dirty = true;
 };
@@ -123,6 +135,7 @@ const retune = async () => {
   }
 };
 const touched = (hard = true) => {
+  if (S.demo) hush();
   dirty = true;
   save();
   if (player.A.v !== variant(S.p)) {
@@ -139,15 +152,17 @@ const swap = (a, b) => {
   touched();
 };
 const resized = () => {
-  L = layout(innerWidth, innerHeight, false, rows(S.p).length + 1);
+  measure();
   if (fitted) setFit();
   dirty = true;
   list();
 };
 const pickPats = () => {
-  const k = Object.keys(S.p.pats);
+  const k = Object.keys(S.p.pats),
+    find = (tr) => !S.p.tracks[tr].hide && k.find((x) => S.p.pats[x].tr === tr);
   if (!S.p.pats[S.beat]) S.beat = k.find((x) => S.p.pats[x].kind === 'steps');
-  if (!S.p.pats[S.pat]) S.pat = k.find((x) => S.p.pats[x].tr === 'bells') || k.find((x) => S.p.pats[x].kind === 'notes');
+  if (!S.p.pats[S.pat] || S.p.tracks[S.p.pats[S.pat].tr].hide)
+    S.pat = find('bells') || find('pad') || find('sub') || k.find((x) => S.p.pats[x].kind === 'notes');
 };
 const newId = () => `u${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`;
 
@@ -161,9 +176,11 @@ async function open(song) {
     const a = Array.from(S.peaks.subarray(i * S.song.peaks, (i + 1) * S.song.peaks)).sort((x, y) => x - y);
     return a[Math.floor(a.length * 0.995)];
   });
+  const plan = await fetch(`${b}/plan.json`);
+  S.plans = plan.ok ? await plan.json() : null;
   const have = await fetch(`${b}/remix.json`);
   S.p = have.ok ? await have.json() : null;
-  if (S.p?.v !== 2) S.p = build(S.song, S.peaks.subarray(0, S.song.peaks));
+  if (S.p?.v !== 2) S.p = fresh('bass');
   if (S.p.loop.b - S.p.loop.a < 1) S.p.loop = { on: false, a: 1, b: 9 };
   undo = [];
   redo = [];
@@ -179,15 +196,22 @@ async function open(song) {
   });
   player.pos = S.p.from;
   player.onEnd = () => {
+    if (S.demo) hush();
     S.playing = false;
     dirty = true;
   };
   list();
-  if (await stretched()) await A.ensure(S.p);
+  S.ready = stretched()
+    .then((ok) => ok && A.ensure(S.p))
+    .catch((e) => {
+      S.busy = null;
+      say(e.message);
+    });
   dirty = true;
 }
 async function play() {
-  if (S.busy && !S.playing) return;
+  if (S.demo) return hush();
+  if (!S.playing) await S.ready;
   if (S.playing) player.stop();
   else {
     try {
@@ -256,7 +280,7 @@ export async function exportMp4() {
       fr = new OffscreenCanvas(W, H),
       sc = still.getContext('2d', { alpha: false }),
       fc = fr.getContext('2d', { alpha: false }),
-      l = layout(W / k, H / k, true, rows(p).length + 1),
+      l = layout(W / k, H / k, true, p),
       bs = barSec(p),
       V = { ...S, p, playing: true, busy: null, sel: null, lev: new Float32Array(TRACKS.length + 1) };
     V.scroll = Math.max(0, p.from - 0.2);
@@ -267,9 +291,9 @@ export async function exportMp4() {
     let key = '';
     for (let i = 0; i < n; i++) {
       V.bar = Math.min(p.end, p.from + Math.max(0, i / FPS - 0.02) / bs);
-      const on = (tr) => p.clips.findLast((c) => c.tr === tr && V.bar >= c.at && V.bar < c.at + c.len)?.pat;
+      const on = (tr) => !p.tracks[tr].hide && p.clips.findLast((c) => c.tr === tr && V.bar >= c.at && V.bar < c.at + c.len)?.pat;
       V.beat = on('kit') || V.beat;
-      V.pat = on('chops') || on('pluck') || on('bells') || on('sub') || V.pat;
+      V.pat = on('chops') || on('pluck') || on('bells') || on('pad') || V.pat;
       const kk = `${V.beat}|${V.pat}`;
       if (kk !== key) {
         key = kk;
@@ -351,87 +375,220 @@ async function addSong(f) {
     setTimeout(() => say(''), 5000);
   }
 }
-// ---- Sounds: the words, what each does, and a switch to hear it
+// ---- the panel: press play to hear a sound on this song's chorus, switch it on to keep it
+function hush() {
+  if (!S.demo) return;
+  player.stop();
+  player.pos = S.keep;
+  S.demo = null;
+  S.lev.fill(0);
+  dirty = true;
+  list();
+}
+async function hear(key, make) {
+  const same = S.demo === key;
+  hush();
+  if (same) return;
+  if (player.playing) player.stop();
+  S.keep = player.pos;
+  S.demo = key;
+  S.wait = true;
+  list();
+  try {
+    await S.ready;
+    const p = await make();
+    if (S.demo !== key) return;
+    await player.play(p, p.from, silent);
+    if (S.demo !== key) return hush();
+  } catch (e) {
+    S.demo = null;
+    say(e.message);
+    setTimeout(() => say(''), 5000);
+  }
+  S.wait = false;
+  list();
+}
+const only = (p, a, b) => {
+  // keep just bars a..b
+  p.clips = p.clips
+    .filter((c) => c.at < b && c.at + c.len > a)
+    .map((c) => {
+      const s = Math.max(c.at, a),
+        e = Math.min(c.at + c.len, b);
+      return {
+        ...c,
+        at: s,
+        len: e - s,
+        src: c.src == null ? c.src : c.rev ? c.src : c.src + s - c.at,
+        fo: e < c.at + c.len ? 0.06 : c.fo,
+      };
+    });
+  Object.assign(p, { from: a, end: b, tail: 0.35, loop: { on: false, a: 1, b: 9 } });
+  return p;
+};
+const hearFeel = (id) => () => {
+  const p = fresh(id, S.p);
+  const at = id === 'real' ? 1 : (p.sections.find((s) => s.name === 'Last hook')?.at ?? 1); // the same chorus each time
+  return only(p, at - 0.3, at + 4);
+};
+const example = (row, fn) => async () => {
+  const p = fresh('duo', S.p),
+    sec = p.sections.find((s) => s.name === 'Last hook') || p.sections[0],
+    a = sec.at,
+    b = a + 2,
+    name = sec.name.toLowerCase().replace(/\s+/g, '-'),
+    show = (tr, vol) => Object.assign(p.tracks[tr], { hide: false, mute: false, ...(vol == null ? {} : { vol }) });
+  only(p, a - (row.lead || 0.3), b);
+  const x = {
+    a,
+    b,
+    song: S.song,
+    voice: S.peaks.subarray(0, S.song.peaks),
+    mute: (tr) => {
+      p.tracks[tr].mute = true;
+    },
+    put(tr, vol) {
+      show(tr, vol);
+      const pat = tr === 'kit' ? 'beat-full' : `${tr}-${name}`;
+      if (!p.pats[pat]) return;
+      p.clips = p.clips.filter((c) => c.tr !== tr).concat({ id: `x${tr}`, tr, at: a, len: b - a, pat, src: 0 });
+    },
+    riser() {
+      show('fx', -4);
+      const n = p.pats[`pad-${name}`].notes[0][2] + 12;
+      p.clips = p.clips
+        .filter((c) => c.tr !== 'fx')
+        .concat(
+          { id: 'xr', tr: 'fx', at: a - 1, len: 1, fx: 'riser', note: n },
+          { id: 'xh', tr: 'fx', at: a, len: 1, fx: 'hit' },
+        );
+    },
+    async take(by) {
+      // the same words sung by a bigger or smaller person
+      const c = p.clips.find((c) => c.tr === 'vocals'),
+        sb = 240 / S.song.bpm,
+        R = S.song.bpm / p.bpm,
+        lo = +(S.song.t0 + c.src * sb - 0.1).toFixed(2),
+        hi = +(S.song.t0 + (c.src + c.len) * sb + 0.1).toFixed(2),
+        stem = `take${by}`;
+      player.A.use(p);
+      if (!player.A.find(stem, lo * R, hi * R)) {
+        const r = await fetch(`/api/songs/${id}/take?bpm=${p.bpm}&key=${p.key}&voice=${p.voice + by}&a=${lo}&b=${hi}`, {
+          method: 'POST',
+        });
+        if (!r.ok) throw new Error('That voice did not render');
+        player.A.add(stem, lo * R, await r.arrayBuffer());
+      }
+      c.stem = stem;
+    },
+  };
+  await fn(p, x);
+  return p;
+};
 function list() {
   const n = $('#sounds');
-  if (n.hidden || !S.p || n.matches(':active')) return;
+  if (!S.p || n.contains(document.activeElement?.matches?.('input[type=range]:active') ? document.activeElement : null)) return;
   const p = S.p,
-    el = (t, c, x) => {
-      const e = document.createElement(t);
-      if (c) e.className = c;
-      if (x != null) e.textContent = x;
-      return e;
-    },
-    keep = n.scrollTop;
-  const row = (name, why, on, flip, v) => {
-    const r = el('div', 'r'),
-      l = el('label'),
-      i = el('input');
-    i.type = 'checkbox';
-    i.checked = on;
-    i.onchange = () => {
-      flip(i.checked);
-      resized();
-      touched();
-    };
-    l.append(i, el('b', '', name));
-    r.append(l, el('p', '', why));
-    if (v) {
-      const s = el('input');
-      s.type = 'range';
-      s.min = v.lo;
-      s.max = v.hi;
-      s.step = v.st || 0.01;
-      s.value = v.get();
-      s.setAttribute('aria-label', name);
-      s.onpointerdown = mark;
-      s.oninput = () => {
-        v.set(+s.value);
-        i.checked = v.get() > v.lo;
-        touched(false);
-      };
-      r.append(s);
-    }
+    keep = n.scrollTop,
+    focus = document.activeElement?.dataset?.k;
+  const el = (t, c, x) => {
+    const e = document.createElement(t);
+    if (c) e.className = c;
+    if (x != null) e.textContent = x;
+    return e;
+  };
+  const btn = (key, label, name, make) => {
+    const on = S.demo === key,
+      b = el('button', on ? 'hear on' : 'hear', on ? (S.wait ? 'Loading' : 'Stop') : label);
+    b.dataset.k = key;
+    b.dataset.i = on ? (S.wait ? '…' : '■') : '▶';
+    b.setAttribute('aria-label', on ? `Stop ${name}` : `Hear ${name}${label === 'Play' ? '' : `, ${label.toLowerCase()}`}`);
+    b.onclick = () => hear(key, make);
+    return b;
+  };
+  const line = (key, name, why, plays, right, below) => {
+    const r = el('div', S.demo?.startsWith(`${key}:`) ? 'r on' : 'r'),
+      t = el('div', 't');
+    t.append(el('b', '', name), el('p', '', why));
+    const h = el('div', 'h');
+    h.append(...plays);
+    r.append(h, t);
+    if (right) r.append(right);
+    if (below) r.append(below);
     return r;
   };
-  const x = el('button', 'x', 'Close');
-  x.onclick = () => {
-    n.hidden = true;
+  const sound = (a) => {
+    const plays = a.hear.map(([l, fn], i) => btn(`${a.name}:${i}`, l, a.name, example(a, fn)));
+    if (a.amount) {
+      const o = a.amount.at === 'master' ? p.master : p,
+        s = el('input');
+      Object.assign(s, { type: 'range', min: a.amount.min ?? 0, max: a.amount.max, step: a.amount.step || 0.01 });
+      s.value = o[a.amount.id] || 0;
+      s.setAttribute('aria-label', `${a.name} in the remix`);
+      s.onpointerdown = mark;
+      s.oninput = () => {
+        o[a.amount.id] = +s.value;
+        dirty = true;
+        if (!a.amount.late) touched(a.amount.id === 'pump');
+      };
+      if (a.amount.late) s.onchange = () => touched();
+      const w = el('label', 'amt');
+      w.append(el('span', '', 'In remix'), s);
+      return line(a.name, a.name, a.why, plays, null, w);
+    }
+    const w = el('label', 'sw'),
+      i = el('input');
+    i.type = 'checkbox';
+    i.setAttribute('role', 'switch');
+    i.setAttribute('aria-label', `${a.name} in the remix`);
+    const t = p.tracks[a.track];
+    i.checked = a.stutter ? p.clips.some((c) => c.st) : !t.hide && !t.mute;
+    i.onchange = () => {
+      mark();
+      if (a.stutter) i.checked ? stutter(p, S.song, S.peaks.subarray(0, S.song.peaks)) : unstutter(p);
+      else Object.assign(t, { mute: !i.checked, hide: !i.checked });
+      pickPats();
+      touched();
+      resized();
+    };
+    w.append(i);
+    return line(a.name, a.name, a.why, plays, w);
   };
   n.replaceChildren(
-    x,
-    el('h2', '', 'Layers'),
-    ...LAYERS.map((a) => {
-      const t = p.tracks[a.id];
-      return row(a.name, a.why, !t.hide && !t.mute, (v) => {
+    el('h2', '', 'Pick the feel'),
+    ...FEELS.map((f) => {
+      const u = el('button', p.feel === f.id ? 'use on' : 'use', p.feel === f.id ? 'In use' : 'Use this');
+      u.setAttribute('aria-label', `Use ${f.name}`);
+      u.onclick = () => {
         mark();
-        t.mute = !v;
-        if (v) t.hide = false;
-      });
+        S.p = fresh(f.id, S.p);
+        S.sel = null;
+        pickPats();
+        player.pos = S.p.from;
+        touched();
+        resized();
+      };
+      return line(f.id, f.name, f.why, [btn(`${f.id}:0`, 'Play', f.name, hearFeel(f.id))], u);
     }),
-    el('h2', '', 'Effects'),
-    ...EFFECTS.map((a) => {
-      const o = a.at === 'master' ? p.master : p;
-      return row(
-        a.name,
-        a.why,
-        o[a.id] > 0,
-        (v) => {
-          mark();
-          o[a.id] = v ? a.on : 0;
-        },
-        {
-          lo: 0,
-          hi: a.max || 1,
-          get: () => o[a.id],
-          set: (v) => {
-            o[a.id] = v;
-          },
-        },
-      );
-    }),
+    el('h2', '', 'Hear a sound'),
+    el('p', 'lead', 'Play it on your chorus. Switch it on or slide it up to put it in the remix.'),
+    ...SOUNDS.map(sound),
+    el('h2', '', 'More'),
+    ...MORE.map(sound),
   );
   n.scrollTop = keep;
+  if (focus) n.querySelector(`[data-k="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+}
+function place() {
+  const n = $('#sounds'),
+    r = L.hear;
+  n.hidden = r ? S.tab !== 'hear' : !docked();
+  Object.assign(
+    n.style,
+    r
+      ? { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` }
+      : { left: `${innerWidth - DOCK}px`, top: '0', width: `${DOCK}px`, height: '100%' },
+  );
 }
 async function songs() {
   const m = $('#menu');
@@ -510,11 +667,12 @@ const down = {
   export: exportMp4,
   tab: (h) => {
     S.tab = h.t;
+    place();
   },
   async reset() {
     const r = await fetch(`songs/${id}/remix.default.json`);
     mark();
-    S.p = r.ok ? await r.json() : build(S.song, S.peaks.subarray(0, S.song.peaks));
+    S.p = r.ok ? await r.json() : fresh('bass');
     pickPats();
     resized();
     touched();
@@ -537,8 +695,9 @@ const down = {
     };
   },
   sounds: () => {
-    const n = $('#sounds');
-    n.hidden = !n.hidden;
+    if (innerWidth < 1000) S.tab = 'hear';
+    else S.panel = !S.panel;
+    size();
     list();
   },
   master: (h, e) =>
@@ -939,9 +1098,9 @@ let lastBar = -1;
 function frame() {
   requestAnimationFrame(frame);
   if (!S.p || !L) return;
-  S.playing = player.playing;
-  S.bar = player.bar();
-  if (!dirty && S.bar === lastBar && !S.playing) return;
+  S.playing = player.playing && !S.demo;
+  S.bar = S.demo ? S.keep : player.bar();
+  if (!dirty && S.bar === lastBar && !player.playing) return;
   lastBar = S.bar;
   const d = devicePixelRatio || 1;
   if (S.playing && !fitted && !drag) {
@@ -968,6 +1127,9 @@ if (all.length) await open(q.get('song') && all.some((s) => s.id === q.get('song
 else (($('#menu').style.display = 'none'), say('Drop a song here'));
 requestAnimationFrame(frame);
 window.studio = {
+  example,
+  hearFeel,
+  sounds: [...SOUNDS, ...MORE],
   S,
   exportMp4,
   render: (o) => renderMix(o || S.p, S.song, player.A),

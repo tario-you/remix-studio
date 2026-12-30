@@ -22,7 +22,6 @@
       }
       canvas {
         display: block;
-        width: 100vw;
         height: 100vh;
         touch-action: none;
         outline: none;
@@ -78,60 +77,133 @@
       }
       #sounds {
         position: fixed;
-        top: 0;
-        right: 0;
-        bottom: 0;
-        width: min(330px, 88vw);
         background: #262e34;
-        box-shadow: -10px 0 34px #0009;
         overflow-y: auto;
-        padding: 14px 16px 24px;
+        padding: 12px 14px 24px;
         box-sizing: border-box;
-        z-index: 2;
+        border-radius: 5px;
+        overscroll-behavior: contain;
       }
       #sounds[hidden] {
         display: none;
       }
       #sounds h2 {
         font-size: 13px;
-        margin: 16px 0 6px;
+        margin: 18px 0 4px;
         color: #ff9d3c;
       }
-      #sounds h2:first-of-type {
-        margin-top: 4px;
-      }
-      #sounds .r {
-        padding: 8px 0;
-        border-bottom: 1px solid #1c2328;
-      }
-      #sounds label {
-        display: flex;
-        gap: 9px;
-        align-items: center;
-        cursor: pointer;
-        font-size: 13.5px;
+      #sounds h2:first-child {
+        margin-top: 0;
       }
       #sounds p {
-        margin: 3px 0 0 25px;
+        margin: 2px 0 0;
         color: #a3b0b8;
-        line-height: 1.4;
+        line-height: 1.35;
+        font-size: 12px;
+      }
+      #sounds .r {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 10px;
+        padding: 9px 6px;
+        margin: 0 -6px;
+        border-bottom: 1px solid #1c2328;
+        border-radius: 4px;
+      }
+      #sounds .r.on {
+        background: #3a3327;
+      }
+      #sounds .t {
+        flex: 1;
+        min-width: 130px;
+      }
+      #sounds b {
+        font-size: 13.5px;
+      }
+      #sounds .h {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      #sounds button {
+        font:
+          600 12px -apple-system,
+          system-ui,
+          sans-serif;
+        border: 0;
+        border-radius: 5px;
+        min-height: 32px;
+        padding: 0 10px;
+        cursor: pointer;
+        background: #4a565e;
+        color: #e8edf0;
+        white-space: nowrap;
+      }
+      #sounds .hear {
+        min-width: 76px;
+        text-align: left;
+      }
+      #sounds .hear::before {
+        content: attr(data-i);
+        display: inline-block;
+        width: 16px;
+        font-size: 10px;
+      }
+      #sounds button.on {
+        background: #ff9d3c;
+        color: #1a1205;
+      }
+      #sounds button:focus-visible,
+      #sounds input:focus-visible {
+        outline: 2px solid #ffd0a0;
+        outline-offset: 2px;
+      }
+      #sounds .amt {
+        display: flex;
+        flex-basis: 100%;
+        align-items: center;
+        gap: 10px;
+        color: #a3b0b8;
+        font-size: 11.5px;
+        white-space: nowrap;
       }
       #sounds input {
         accent-color: #ff9d3c;
+        margin: 0;
       }
       #sounds input[type='range'] {
-        width: calc(100% - 25px);
-        margin: 7px 0 0 25px;
+        flex: 1;
+        min-width: 0;
+        height: 20px;
       }
-      #sounds .x {
-        float: right;
-        background: #4a565e;
-        color: inherit;
-        border: 0;
-        border-radius: 4px;
-        padding: 6px 12px;
-        font: 600 12px inherit;
+      #sounds .sw input {
+        appearance: none;
+        width: 38px;
+        height: 22px;
+        border-radius: 11px;
+        background: #11161a;
+        position: relative;
         cursor: pointer;
+        display: block;
+      }
+      #sounds .sw input::after {
+        content: '';
+        position: absolute;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: #8a98a1;
+        left: 3px;
+        top: 3px;
+        transition: left 0.12s;
+      }
+      #sounds .sw input:checked {
+        background: #ff9d3c;
+      }
+      #sounds .sw input:checked::after {
+        left: 19px;
+        background: #1a1205;
       }
       #note button {
         margin-left: 12px;
@@ -150,7 +222,7 @@
     <div id="menu" role="menu"></div>
     <div id="tip"></div>
     <div id="note" role="status"></div>
-    <aside id="sounds" aria-label="Sounds" hidden></aside>
+    <aside id="sounds" aria-label="Sounds"></aside>
     <input id="file" type="file" accept="audio/*,video/mp4" hidden />
     <script type="module" src="app.js"></script>
   </body>

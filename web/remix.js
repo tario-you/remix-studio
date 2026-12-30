@@ -145,7 +145,7 @@ export function build(song, pk, plan = autoPlan(song)) {
       } else {
         const up = [near(r, 72), near(t5, 77), near(t3, 81), near(x, 84), near(t3, 81), near(t5, 77), near(x, 84), near(t3, 88)],
           v = [0.85, 0.4, 0.6, 0.72, 0.35, 0.5, 0.62, 0.3];
-        for (let i = 0; i < c.d * 8; i++) if (!(i % 8 === 4 && c.d === 1)) notes.push([c.t + i / 8, 0.125, up[i % 8], v[i % 8]]);
+        for (let i = 0; i < c.d * 8; i++) if (i % 2 === 0) notes.push([c.t + i / 8, 0.125, up[i % 8], v[i % 8]]);
       }
     }
     const k = `${tr}-${name}`.toLowerCase().replace(/\s+/g, '-');
@@ -200,36 +200,45 @@ export function build(song, pk, plan = autoPlan(song)) {
       joined = nx && Math.abs(s.src + s.len - nx.src) < 1e-6,
       was = pv && Math.abs(pv.src + pv.len - s.src) < 1e-6,
       off = at - s.src,
+      band = s.band ?? s.src, // the bars the instruments and chords come from, when the voice is laid over another part
       h = Math.floor(s.len / 2),
       b = at;
     sec.push({ at: b, name: s.name });
+    if (s.kind === 'rest') {
+      at += s.len;
+      return;
+    }
     const sings = E.vocals.slice(s.src, s.src + s.len).some((v) => v > -30);
     if (sings && s.kind !== 'breather' && s.kind !== 'outro') {
       const a = was ? s.src : (gap(song, pk, s.src, -0.6, 0.25) ?? s.src),
-        z = joined && nx.kind !== 'outro' ? s.src + s.len : (gap(song, pk, s.src + s.len, -0.6, 0.25) ?? s.src + s.len);
+        z =
+          s.until ??
+          (joined && nx.kind !== 'outro' ? s.src + s.len : (gap(song, pk, s.src + s.len, -0.6, 0.25) ?? s.src + s.len));
       add('vocals', a + off, z - a, {
         src: a,
         ...(was ? {} : { fi: 0.015 }),
-        ...(joined && nx.kind !== 'outro' ? {} : { fo: 0.05 }),
+        ...(joined && nx.kind !== 'outro' && !s.until ? {} : { fo: 0.05 }),
       });
+      if (s.kind === 'hook' || s.kind === 'last') add('harmony', a + off, z - a, { src: a, fi: 0.015, fo: 0.05 });
       if (!i) from = Math.min(1, a + off);
     }
     for (const st of ['piano', 'guitar', 'other', 'bass']) {
-      if (s.kind === 'breather' && st !== 'other') continue;
-      const e = E[st].slice(s.src, s.src + s.len);
+      if (s.kind === 'breather' && st !== 'other' && st !== 'piano') continue;
+      const e = E[st].slice(band, band + s.len);
       let x = e.findIndex((v) => v > -36),
         y = e.length;
       if (x < 0) continue;
       while (e[y - 1] <= -36) y--;
       add(st, b + x, y - x, {
-        src: s.src + x,
-        ...(s.kind === 'breather' ? { gain: -5, fo: 0.5 } : {}),
+        src: band + x,
+        ...(s.kind === 'breather' ? { fo: 0.25 } : {}),
+        ...(s.level ? { gain: s.level } : {}),
         ...(s.kind === 'outro' ? { fo: Math.min(3, s.len) } : {}),
       });
     }
     const drop = Math.max(0, s.kind === 'hook' ? 0 : E.drums.slice(s.src, s.src + s.len).findIndex((v) => v > -24.5)),
       syn = (tr, o = 0, n = s.len - o, x = {}) => {
-        if (n > 0) add(tr, b + o, n, { pat: pat(tr, s.name, s.src, s.len), src: o, ...x });
+        if (n > 0) add(tr, b + o, n, { pat: pat(tr, s.name, band, s.len), src: o, ...x });
       },
       K = s.kind,
       mid = K === 'last' ? drop + Math.floor((s.len - drop) / 2) : h;
@@ -243,18 +252,17 @@ export function build(song, pk, plan = autoPlan(song)) {
     if (K === 'bridge') syn('pad', h, undefined, { fi: 1 });
     else syn('pad');
     if (K === 'hook') {
-      syn('sub');
+      syn('sub', h);
       syn('pluck', 0, h, { gain: -4 });
       syn('pluck', h);
       syn('saw', h, undefined, { gain: -3 });
     }
     if (K === 'breather') {
-      syn('sub', 0, undefined, { gain: -4 });
       syn('chops');
       syn('bells');
     }
     if (K === 'bridge') {
-      syn('bells', h);
+      syn('sub', h);
       syn('pluck', s.len - 2, 2, { gain: -5, fi: 1 });
     }
     if (K === 'build') {
@@ -267,7 +275,7 @@ export function build(song, pk, plan = autoPlan(song)) {
       syn('pluck', drop);
       syn('saw', drop);
       syn('chops', mid, undefined, { gain: -3 });
-      syn('bells', 0, Math.min(drop, 3));
+      syn('bells');
     }
     if (K === 'outro') {
       syn('bells');
@@ -288,21 +296,21 @@ export function build(song, pk, plan = autoPlan(song)) {
     if (K === 'build') up(b, 1);
     if (K === 'last') up(b + drop, 2);
     if (s.kind === 'hook' && !i) fl.push([0, 0.97]);
-    if (s.kind === 'breather') fl.push([b - 0.4, 0.97], [b + 0.4, 0.62], [b + s.len - 1.5, 0.62], [b + s.len, 0.95]);
-    if (s.kind === 'last') fl.push([b - 1.2, 0.97], [b - 0.2, 0.66], [b, 0.97]);
+    if (s.kind === 'breather') fl.push([b, 0.97], [b + s.len / 2, 0.8], [b + s.len, 0.97]);
     if (s.kind === 'outro') fl.push([b, 0.95], [b + s.len, 0.5]);
     at += s.len;
   });
   add('vinyl', from, total - from, { fi: 0.1, fo: 2 });
+  // starts clean: voice, the song's own instruments, a pad, bells and a smooth bass. The rest waits, switched off, in Sounds.
   const tr = (vol, rev, dly, lp, hp, pan = 0, hide = false) => ({ vol, pan, rev, dly, lp, hp, mute: hide, solo: false, hide });
   return {
     v: 2,
     title: `${song.title} · slowed`,
     bpm: Math.round(song.bpm * 0.75),
-    key: 4,
-    voice: 3,
+    key: 1,
+    voice: 0.5,
     swing: 0.35,
-    pump: 0.85,
+    pump: 0,
     from,
     end: total,
     sections: sec,
@@ -311,23 +319,99 @@ export function build(song, pk, plan = autoPlan(song)) {
     filter: fl.length ? fl : [[0, 0.97]],
     loop: { on: false, a: 1, b: 9 },
     tracks: {
-      vocals: tr(0, 0.3, 0.1, 0.97, 150),
-      ghost: tr(-6, 0.6, 0.2, 0.75, 320),
-      chops: tr(-8, 0.45, 0.4, 0.85, 260),
-      piano: tr(-2, 0.25, 0, 0.88, 90, -0.12),
+      vocals: tr(0, 0.3, 0.06, 0.97, 130),
+      harmony: tr(-7, 0.3, 0, 0.9, 200, 0.25, true),
+      ghost: tr(-6, 0.6, 0.2, 0.75, 320, 0, true),
+      chops: tr(-8, 0.45, 0.4, 0.85, 260, 0, true),
+      piano: tr(0, 0.25, 0, 0.92, 45),
       guitar: tr(-6, 0.25, 0, 0.87, 140, 0.18),
-      other: tr(-7, 0.25, 0, 0.86, 150),
+      other: tr(-9, 0.25, 0, 0.86, 150),
       bass: tr(-13, 0, 0, 0.66, 130),
-      drums: tr(-8, 0.1, 0, 0.94, 2600, 0, true),
-      pad: tr(-6, 0.35, 0, 0.54, 150),
-      saw: tr(-1, 0.3, 0.08, 0.76, 170),
-      pluck: tr(-3, 0.3, 0.35, 0.86, 220),
-      bells: tr(-8, 0.4, 0.3, 0.8, 250, 0.1),
-      sub: tr(-10, 0, 0, 0.56, 26),
-      kit: tr(-7, 0.12, 0, 0.88, 25),
-      fx: tr(-10, 0.25, 0, 0.9, 30),
+      drums: tr(-5, 0.05, 0, 1, 0, 0, true),
+      pad: tr(-9, 0.3, 0, 0.46, 170),
+      saw: tr(-1, 0.3, 0.08, 0.76, 170, 0, true),
+      pluck: tr(-3, 0.3, 0.35, 0.86, 220, 0, true),
+      bells: tr(-12, 0.4, 0.15, 0.78, 250, 0.1),
+      sub: tr(-11, 0, 0, 0.45, 26),
+      kit: tr(-7, 0.12, 0, 0.88, 25, 0, true),
+      fx: tr(-10, 0.25, 0, 0.9, 30, 0, true),
       vinyl: tr(0, 0, 0, 0.9, 60, 0, true),
     },
-    master: { vol: -4, room: 0.5, warm: 0.22, wobble: 0.3, echo: 1, grit: 0, crush: 0 },
+    master: { vol: -2, room: 0.33, warm: 0.15, thin: 0, wobble: 0.12, echo: 0.67, grit: 0, crush: 0 },
   };
+}
+
+// three places to start from. `plans` is the song's own plan.json, when it has one
+export const FEELS = [
+  { id: 'real', name: 'The real song, just slowed', why: 'Nothing added. Drums out.' },
+  { id: 'duo', name: 'Voice + piano', why: 'Close and dry. Nothing else.' },
+  { id: 'bass', name: 'Voice, piano + bass', why: 'The same, with a deep bass under it.' },
+];
+export function feel(id, song, pk, plans, keep) {
+  const p = build(song, pk, plans?.[id === 'real' ? 'real' : 'clean'] || undefined),
+    t = p.tracks,
+    show = (k, on) => Object.assign(t[k], { hide: !on, mute: !on }),
+    band = ['piano', 'guitar', 'other', 'bass'],
+    e = (k) => {
+      const c = p.clips.filter((x) => x.tr === k && x.src != null);
+      return c.length
+        ? Math.max(...c.map((x) => Math.max(...song.energy[k].slice(Math.floor(x.src), Math.ceil(x.src + x.len)))))
+        : -99;
+    };
+  for (const k in t) show(k, false);
+  show('vocals', true);
+  if (id === 'real') for (const k of band) (show(k, true), Object.assign(t[k], { vol: 0, pan: 0, rev: 0, dly: 0, lp: 1, hp: 0 }));
+  else if (e('piano') > -28) (show('piano', true), (t.piano.lp = 0.97));
+  else (show('guitar', true), show('other', true));
+  if (id === 'bass') (show('sub', true), (t.sub.vol = -7));
+  Object.assign(t.vocals, { lp: 1, rev: id === 'real' ? 0.15 : 0.3, dly: 0.3 });
+  Object.assign(p.master, { vol: id === 'real' ? -6 : -4, room: 0.14, echo: 0, wobble: 0, warm: 0 });
+  p.filter = [
+    [0, 1],
+    [p.end, 1],
+  ];
+  p.feel = id;
+  if (keep) for (const k of ['bpm', 'key', 'voice', 'title']) p[k] = keep[k];
+  return p;
+}
+
+// "li-li-like": the start of a word, repeated into itself. Picks the clearest word start after a breath.
+const N = 3,
+  L16 = 1 / 16;
+export function stutter(p, song, pk, lo = -1e9, hi = 1e9) {
+  const f = (b) => Math.round((song.t0 + (b * 240) / song.bpm) * 100),
+    avg = (a, b) => {
+      let s = 0;
+      for (let i = f(a); i < f(b); i++) s += pk[i] || 0;
+      return s / Math.max(1, f(b) - f(a));
+    };
+  for (const c of p.clips.filter((c) => c.tr === 'vocals' && !c.st)) {
+    let best = null;
+    for (let x = Math.max(c.at + 0.5, lo); x < Math.min(c.at + c.len - 0.5, hi); x += 0.0125) {
+      const q = c.src + x - c.at,
+        v = avg(q, q + L16) - 1.4 * avg(q - 0.05, q) - 0.5 * avg(q - N * L16, q);
+      if (!best || v > best[0]) best = [v, x];
+    }
+    if (!best) continue;
+    const x = best[1],
+      q = c.src + x - c.at,
+      end = c.at + c.len;
+    for (let i = 0; i < N; i++)
+      p.clips.push({ id: `${c.id}s${i}`, tr: 'vocals', at: x - (N - i) * L16, len: L16, src: q, st: 1, fo: 0.008 });
+    p.clips.push({ id: `${c.id}e`, tr: 'vocals', at: x, len: end - x, src: q, fo: c.fo });
+    c.len = x - N * L16 - c.at;
+    c.fo = 0.01;
+  }
+  return p;
+}
+export function unstutter(p) {
+  const v = p.clips.filter((c) => c.tr === 'vocals' && !c.st).sort((a, b) => a.at - b.at);
+  for (const c of v) {
+    const n = v.find((x) => Math.abs(x.at - (c.at + c.len + N * L16)) < 1e-6 && Math.abs(x.src - c.src - (x.at - c.at)) < 1e-6);
+    if (n) Object.assign(c, { len: n.at + n.len - c.at, fo: n.fo, gone: n.id });
+  }
+  const gone = new Set(v.map((c) => c.gone).filter(Boolean));
+  v.forEach((c) => delete c.gone);
+  p.clips = p.clips.filter((c) => !c.st && !gone.has(c.id));
+  return p;
 }

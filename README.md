@@ -24,8 +24,10 @@ Open http://localhost:4317 in Chrome and drop a song on the page. The first song
 
 1. Splits it into vocals, piano, guitar, bass, drums and the rest.
 2. Finds the tempo, the chords and the hook.
-3. Slows it to 75% and moves the voice up, without the "slowed down" low voice.
-4. Starts on the hook and adds pad, supersaw, plucks, 808, bells, vocal chops, a beat and a riser, all following the song's own chords.
+3. Slows it to 75% and lifts the voice a little, so it doesn't get that low, dragged sound.
+4. Starts on the hook with just the voice, the piano (or the band, if there isn't one) and a smooth bass that follows the song's own chords.
+
+It starts clean on purpose. Pad, supersaw, plucks, vocal chops, stutter, harmony, a beat and more are in the **Sounds** panel, each with a play button so you can hear it first.
 
 Then you change what you want and press **Export MP4**. The video is the studio itself, playing.
 
@@ -35,7 +37,8 @@ Then you change what you want and press **Export MP4**. The video is the studio 
 |---|---|
 | Space | Play or pause |
 | Drag BPM, Key or Voice up and down | Change speed, pitch, or how male or female the voice sounds, each on its own |
-| **Sounds** | Every technique in the remix, what it does, on or off |
+| **Sounds** | Press play to hear a sound on your song's chorus, then switch it on or slide it up to keep it |
+| **Pick the feel** | Hear the song just slowed, voice + piano, or with bass, and start from the one you like |
 | Drag a clip, or its edge | Move it, or make it longer or shorter |
 | Shift-drag a clip | Copy it |
 | S | Split the selected clip at the playhead |

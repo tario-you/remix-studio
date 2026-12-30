@@ -22,12 +22,15 @@ const hex = (h, a) => {
 export const LW = 118,
   RUL = 24;
 export const rows = (p) => TRACKS.filter((t) => !p.tracks[t.id].hide);
-export function layout(W, H, video, n = 16) {
+export function layout(W, H, video, p, hear) {
+  const n = p ? rows(p).length + 1 : 16,
+    beat = !p || !p.tracks.kit.hide, // no beat, no step sequencer
+    list = [...(hear ? ['hear'] : []), ...(beat ? ['rack'] : []), 'roll', 'mix'];
   const narrow = W < 1000,
     two = W < 700,
     TOP = two ? 88 : 48,
     rowMin = narrow ? 18 : 20;
-  let bh = Math.round(Math.max(232, Math.min(330, H * 0.42)));
+  let bh = Math.round(Math.max(232, Math.min(hear && narrow ? 520 : 330, H * (hear && narrow ? 0.54 : 0.42))));
   const need = TOP + RUL + n * rowMin + 10;
   if (H - bh < need) bh = Math.max(190, H - need);
   const tabs = narrow ? 28 : 0,
@@ -46,12 +49,12 @@ export function layout(W, H, video, n = 16) {
   const b = { y: y + tabs, h: bh - g - tabs };
   if (narrow) {
     L.tabs = { x: g, y, w: W - 2 * g, h: 26 };
-    for (const k of ['rack', 'roll', 'mix']) L[k] = { x: g, w: W - 2 * g, ...b };
+    for (const k of list) L[k] = { x: g, w: W - 2 * g, ...b };
   } else {
     const mw = Math.round(Math.max(516, W * 0.44)),
       rw = Math.round(Math.max(250, (W - mw) * 0.44));
-    L.rack = { x: g, w: rw, ...b };
-    L.roll = { x: g * 2 + rw, w: W - mw - rw - 4 * g, ...b };
+    if (beat) L.rack = { x: g, w: rw, ...b };
+    L.roll = beat ? { x: g * 2 + rw, w: W - mw - rw - 4 * g, ...b } : { x: g, w: W - mw - 3 * g, ...b };
     L.mix = { x: W - mw - g, w: mw, ...b };
   }
   const P = L.play;
@@ -125,7 +128,7 @@ export function barAt(S, L, x) {
 
 function wave(c, S, L, k, x0, x1, y, h, col) {
   const pk = S.peaks,
-    si = S.song.stems.indexOf(T[k.tr].stem),
+    si = S.song.stems.indexOf(T[k.tr].peak),
     n = S.song.peaks,
     sb = 240 / S.song.bpm,
     t = (b) => (S.song.t0 + (k.rev ? k.src + k.len - (b - k.at) : k.src + (b - k.at)) * sb) * 100,
@@ -399,7 +402,7 @@ export function paint(c, S, L, hits) {
       rx = W - 10;
       by = 47;
     } else B('Songs ▾', 'songs', false, 'Switch song, or add one');
-    B('Sounds', 'sounds', false, 'Every technique in this remix: what it does, on or off');
+    B('Sounds', 'sounds', S.panel && !L.narrow, 'Hear every sound, and switch it on');
   }
   if (rx - x > 60 && !L.two) txt(c, p.title, V ? W - 14 : rx - 6, cy, C.text, F(V ? 14 : 13, 600), 'right', rx - x - 12);
   // playlist
@@ -504,11 +507,12 @@ export function paint(c, S, L, hits) {
   txt(c, 'Playlist', P.x + 10, P.y + RUL / 2, C.text, F(11.5, 600));
   if (L.tabs) {
     const ts = [
-        ['rack', 'Channel rack'],
+        ['hear', 'Sounds'],
+        ['rack', L.hear ? 'Beat' : 'Channel rack'],
         ['roll', 'Piano roll'],
         ['mix', 'Mixer'],
-      ],
-      w = L.tabs.w / 3;
+      ].filter(([k]) => L[k]),
+      w = L.tabs.w / ts.length;
     ts.forEach(([k, l], i) => {
       const on = S.tab === k;
       c.fillStyle = on ? C.head : '#1f262b';
@@ -518,7 +522,7 @@ export function paint(c, S, L, hits) {
       H_(L.tabs.x + i * w, L.tabs.y, w - 3, 26, 'tab', { t: k, cur: 'pointer' });
     });
   }
-  const show = (k) => !L.tabs || S.tab === k;
+  const show = (k) => L[k] && (!L.tabs || S.tab === k);
   const chips = (r, list, cur, k, x0) => {
     let X = x0;
     for (const [id, pt] of list) {
@@ -754,7 +758,7 @@ export function overlay(c, S, L) {
       const pt = p.pats[k.pat];
       if (!pt) continue;
       const q = (((b - k.at + (k.src || 0)) % pt.len) + pt.len) % pt.len;
-      if (k.pat === S.beat && (!L.tabs || S.tab === 'rack')) {
+      if (L.rack && k.pat === S.beat && (!L.tabs || S.tab === 'rack')) {
         const g = S.rackG,
           i = Math.floor(q * 16);
         c.fillStyle = 'rgba(255,157,60,.28)';

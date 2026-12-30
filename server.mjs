@@ -152,7 +152,7 @@ function stretch(r, id, u) {
     use = (u.searchParams.get('use') || '').split(',').filter((x) => /^\w+:[\d.]+:[\d.]+$/.test(x)),
     rd = path.join(d, v, 'ready');
   r.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
-  if (fs.existsSync(rd) && (fs.readFileSync(rd, 'utf8') === 'all' || jobs.has(id + v))) return r.end('Ready\n');
+  if (fs.existsSync(rd) && fs.existsSync(path.join(d, v, 'harmony.pcm')) && (fs.readFileSync(rd, 'utf8') === 'all' || jobs.has(id + v))) return r.end('Ready\n');
   let j = jobs.get(id + v);
   if (!j) {
     for (const [k, o] of jobs)
@@ -189,6 +189,19 @@ function stretch(r, id, u) {
   j.to.add(r);
   r.on('close', () => j.to.delete(r));
 }
+async function take(r, id, u) {
+  // a few seconds of the voice in another size, for listening only
+  const d = dir(id),
+    n = ['bpm', 'key', 'voice', 'a', 'b'].map((k) => Number(u.searchParams.get(k)));
+  if (n.some((v) => !Number.isFinite(v)) || n[4] - n[3] > 30 || n[4] <= n[3]) throw new Error('bad number');
+  const f = path.join(d, 'takes', `${n.join('_')}.pcm`);
+  if (!fs.existsSync(f)) {
+    const [bpm, key, voice, a, b] = n.map(String);
+    await run('nice', ['-n', '5', 'uv', 'run', '-q', path.join(ROOT, 'stretch.py'), d, bpm, key, voice, '--take', a, b, f]);
+  }
+  r.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' });
+  fs.createReadStream(f).pipe(r);
+}
 http
   .createServer(async (q, r) => {
     try {
@@ -220,6 +233,7 @@ http
           return await toMp4(q, r, u);
         }
         if (a === 'songs' && act === 'stretch' && q.method === 'POST') return stretch(r, id, u);
+        if (a === 'songs' && act === 'take' && q.method === 'POST') return await take(r, id, u);
         if (a === 'import' && q.method === 'POST') return await importSong(q, r, u);
         if (a === 'reveal' && q.method === 'POST') {
           const f = path.join(OUT, path.basename(u.searchParams.get('f') || ''));
