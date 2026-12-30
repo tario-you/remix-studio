@@ -607,11 +607,21 @@ const mk = (t, c, x) => {
   return e;
 };
 const loadShots = async () => {
-  const r = await fetch('/songs/_clips/hunt.json', { cache: 'no-store' }).catch(() => null);
-  if (!r?.ok) return;
-  const l = await r.json().catch(() => null); // caught half written: the next look gets it
-  if (!l || JSON.stringify(l) === JSON.stringify(shots.all)) return;
-  shots.all = l;
+  // any list in the clips folder; one caught half written is picked up at the next look
+  const l = (
+    await Promise.all(
+      ['songs', 'hunt'].map((f) =>
+        fetch(`/songs/_clips/${f}.json`, { cache: 'no-store' })
+          .then((r) => (r.ok ? r.json() : []))
+          .catch(() => shots.all.filter((a) => a.list === f))
+          .then((x) => x.map((a) => ({ ...a, list: f }))),
+      ),
+    )
+  ).flat();
+  const have = new Set(),
+    all = l.filter((a) => !have.has(a.id) && have.add(a.id));
+  if (JSON.stringify(all) === JSON.stringify(shots.all)) return;
+  shots.all = all;
   if (S.side === 'clips') list();
 };
 const sides = (el) => {
