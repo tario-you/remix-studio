@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Remix studio</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #161b1f;
+        overflow: hidden;
+        color: #d5dde2;
+        font:
+          13px -apple-system,
+          'SF Pro Text',
+          'PingFang SC',
+          system-ui,
+          sans-serif;
+      }
+      canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+        touch-action: none;
+        outline: none;
+      }
+      #menu,
+      #tip,
+      #note {
+        position: fixed;
+        background: #323c43;
+        border-radius: 6px;
+        box-shadow: 0 8px 28px #0009;
+      }
+      #menu {
+        display: none;
+        padding: 5px;
+        min-width: 210px;
+        top: 42px;
+        right: 120px;
+        z-index: 3;
+      }
+      #menu button {
+        display: block;
+        width: 100%;
+        text-align: left;
+        background: none;
+        border: 0;
+        color: inherit;
+        font: inherit;
+        padding: 8px 10px;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+      #menu button:hover,
+      #menu button:focus-visible {
+        background: #47535b;
+        outline: none;
+      }
+      #tip {
+        pointer-events: none;
+        padding: 5px 8px;
+        font-size: 11.5px;
+        opacity: 0;
+        z-index: 4;
+        max-width: 240px;
+      }
+      #note {
+        left: 50%;
+        top: 56px;
+        transform: translateX(-50%);
+        padding: 10px 14px;
+        display: none;
+        z-index: 5;
+      }
+      #sounds {
+        position: fixed;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: min(330px, 88vw);
+        background: #262e34;
+        box-shadow: -10px 0 34px #0009;
+        overflow-y: auto;
+        padding: 14px 16px 24px;
+        box-sizing: border-box;
+        z-index: 2;
+      }
+      #sounds[hidden] {
+        display: none;
+      }
+      #sounds h2 {
+        font-size: 13px;
+        margin: 16px 0 6px;
+        color: #ff9d3c;
+      }
+      #sounds h2:first-of-type {
+        margin-top: 4px;
+      }
+      #sounds .r {
+        padding: 8px 0;
+        border-bottom: 1px solid #1c2328;
+      }
+      #sounds label {
+        display: flex;
+        gap: 9px;
+        align-items: center;
+        cursor: pointer;
+        font-size: 13.5px;
+      }
+      #sounds p {
+        margin: 3px 0 0 25px;
+        color: #a3b0b8;
+        line-height: 1.4;
+      }
+      #sounds input {
+        accent-color: #ff9d3c;
+      }
+      #sounds input[type='range'] {
+        width: calc(100% - 25px);
+        margin: 7px 0 0 25px;
+      }
+      #sounds .x {
+        float: right;
+        background: #4a565e;
+        color: inherit;
+        border: 0;
+        border-radius: 4px;
+        padding: 6px 12px;
+        font: 600 12px inherit;
+        cursor: pointer;
+      }
+      #note button {
+        margin-left: 12px;
+        background: #ff9d3c;
+        color: #1a1205;
+        border: 0;
+        border-radius: 4px;
+        padding: 5px 10px;
+        font: 600 12px inherit;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="c" tabindex="0" role="application" aria-label="Remix studio. Space plays or pauses."></canvas>
+    <div id="menu" role="menu"></div>
+    <div id="tip"></div>
+    <div id="note" role="status"></div>
+    <aside id="sounds" aria-label="Sounds" hidden></aside>
+    <input id="file" type="file" accept="audio/*,video/mp4" hidden />
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

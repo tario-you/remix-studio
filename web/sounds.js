@@ -1,0 +1,36 @@
+export const LAYERS = [
+  { id: 'pad', name: 'Pad', why: 'Soft held chords. Blurry and dreamy, fills the space behind the voice.' },
+  { id: 'saw', name: 'Supersaw', why: 'Many slightly off-tune synths stacked. Huge and wide, the emotional drop sound.' },
+  { id: 'pluck', name: 'Pluck arp', why: 'Short synth notes running through the chord. Sparkle and movement.' },
+  { id: 'bells', name: 'Bells', why: 'Clean music-box notes. Sweet, nostalgic.' },
+  { id: 'sub', name: '808', why: 'Long deep bass note. You feel it more than you hear it.' },
+  { id: 'chops', name: 'Vocal chops', why: 'The voice cut into bits and played like a keyboard.' },
+  { id: 'fx', name: 'Riser + hit', why: 'Climbs, then booms. Tells you the drop is here.' },
+  { id: 'ghost', name: 'Reverse swell', why: 'The next word played backwards into itself. Sucks you in.' },
+  { id: 'kit', name: 'Beat', why: 'New kick, snare and hats.' },
+  { id: 'drums', name: 'Original drums', why: 'The cymbals from the real song on top. Busier, more live.' },
+  { id: 'vinyl', name: 'Vinyl crackle', why: 'Dusty record noise. Old, lo-fi.' },
+];
+export const EFFECTS = [
+  {
+    id: 'room',
+    at: 'master',
+    name: 'Reverb',
+    on: 0.5,
+    max: 1.1,
+    why: 'Size of the room. More is far away and dreamy, less is close and dry.',
+  },
+  { id: 'echo', at: 'master', name: 'Delay (echo)', on: 1, max: 2, why: 'Repeats that fade out after a word or note.' },
+  { id: 'pump', name: 'Sidechain', on: 0.85, why: 'The music ducks on every kick, so it breathes.' },
+  {
+    id: 'warm',
+    at: 'master',
+    name: 'Low-pass (warm)',
+    on: 0.3,
+    why: 'Cuts the bright top. A little is cozy, a lot is underwater.',
+  },
+  { id: 'wobble', at: 'master', name: 'Tape wobble', on: 0.35, why: 'Pitch drifts slightly, like an old cassette.' },
+  { id: 'grit', at: 'master', name: 'Saturation', on: 0.35, why: 'Warm grit. Thicker and louder.' },
+  { id: 'crush', at: 'master', name: 'Bitcrush', on: 0.55, why: 'Crunchy, like an old game console.' },
+  { id: 'swing', name: 'Swing', on: 0.35, why: 'Off-beats land late. Lazy, less robotic.' },
+];

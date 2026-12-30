@@ -1,0 +1,14 @@
+{
+  "name": "remix-studio",
+  "version": "0.1.0",
+  "description": "Drop in a song and get a slowed, layered remix you can see and edit, FL Studio style.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

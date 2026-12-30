@@ -1,0 +1,264 @@
+// node server.mjs [port]  -> the studio, on this computer only
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { spawn } from 'node:child_process';
+import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
+const ROOT = path.dirname(fileURLToPath(import.meta.url)),
+  SONGS = path.join(ROOT, 'songs'),
+  WEB = path.join(ROOT, 'web'),
+  OUT = path.join(ROOT, 'exports'),
+  PORT = +(process.argv[2] || process.env.PORT || 4317);
+process.env.PATH += `:/opt/homebrew/bin:/usr/local/bin:${os.homedir()}/.local/bin`; // where Homebrew and uv put things, for launches without a shell
+for (const d of [SONGS, OUT]) fs.mkdirSync(d, { recursive: true });
+const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript', json: 'application/json', mp4: 'video/mp4' };
+const run = (cmd, a, on) =>
+  new Promise((ok, no) => {
+    const p = spawn(cmd, a, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let o = '';
+    for (const s of [p.stdout, p.stderr])
+      s.on('data', (d) => {
+        o += d;
+        on?.(String(d));
+      });
+    p.on('error', no);
+    p.on('close', (c) => (c === 0 ? ok(o) : no(new Error(o.slice(-600) || 'stopped early'))));
+  });
+const J = (r, v, c = 200) => {
+  r.writeHead(c, { 'content-type': MIME.json, 'cache-control': 'no-store' });
+  r.end(JSON.stringify(v));
+};
+const body = async (q, max = 4e6) => {
+  const c = [];
+  let n = 0;
+  for await (const d of q) {
+    n += d.length;
+    if (n > max) throw new Error('too big');
+    c.push(d);
+  }
+  return Buffer.concat(c);
+};
+const dir = (id) => {
+  const d = path.join(SONGS, path.basename(id));
+  if (!fs.existsSync(d)) throw new Error('No such song');
+  return d;
+};
+const clean = (s) =>
+  s
+    .replace(/[\/\\:*?"<>|\x00-\x1f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80) || 'remix';
+async function toMp4(q, r, u) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'remix-')),
+    vc = u.searchParams.get('v'),
+    v = path.join(tmp, vc === 'ivf' ? 'v.ivf' : 'v.h264'),
+    a = path.join(tmp, 'a.f32'),
+    all = path.join(tmp, 'all');
+  try {
+    await pipeline(q, fs.createWriteStream(all));
+    const n = +u.searchParams.get('audio');
+    await pipeline(fs.createReadStream(all, { end: n - 1 }), fs.createWriteStream(a));
+    await pipeline(fs.createReadStream(all, { start: n }), fs.createWriteStream(v));
+    fs.rmSync(all);
+    const ain = ['-f', 'f32le', '-ar', '44100', '-ac', '2', '-i', a],
+      m = await run('ffmpeg', ['-hide_banner', ...ain, '-af', 'ebur128=peak=true', '-f', 'null', '-']),
+      I = +m.match(/Integrated loudness:\s+I:\s+(-?[\d.]+)/)[1],
+      g = Math.max(-20, Math.min(20, -13 - I));
+    const f = path.join(OUT, `${clean(u.searchParams.get('name') || 'remix')}.mp4`),
+      part = path.join(tmp, 'o.mp4');
+    await run('nice', [
+      '-n',
+      '10',
+      'ffmpeg',
+      '-v',
+      'error',
+      '-y',
+      '-fflags',
+      '+genpts',
+      '-r',
+      '30',
+      '-i',
+      v,
+      ...ain,
+      '-map',
+      '0:v',
+      '-map',
+      '1:a',
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-crf',
+      '24',
+      '-tune',
+      'animation',
+      '-g',
+      '150',
+      '-threads',
+      '2',
+      '-pix_fmt',
+      'yuv420p',
+      '-af',
+      `volume=${g.toFixed(2)}dB,alimiter=limit=0.87:attack=3:release=80:level=false`,
+      '-c:a',
+      'aac',
+      '-b:a',
+      '256k',
+      '-movflags',
+      '+faststart',
+      part,
+    ]);
+    fs.copyFileSync(part, f);
+    J(r, { file: path.basename(f), path: f, bytes: fs.statSync(f).size, lufsIn: I, gain: +g.toFixed(2) });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+async function importSong(q, r, u) {
+  const name = clean(path.parse(u.searchParams.get('name') || 'song').name),
+    id = `${Date.now().toString(36)}`,
+    d = path.join(SONGS, id),
+    ext = path.extname(u.searchParams.get('name') || '').replace(/[^.\w]/g, '') || '.mp3';
+  fs.mkdirSync(d, { recursive: true });
+  const f = path.join(d, `source${ext}`);
+  r.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+  try {
+    await pipeline(q, fs.createWriteStream(f));
+    await run('uv', ['run', '-q', path.join(ROOT, 'prep.py'), f, d, name], (s) => {
+      for (const l of s.split('\n')) if (/^(Reading|Splitting|Finding|Drawing)/.test(l)) r.write(l + '\n');
+    });
+    r.end(`OK ${id}\n`);
+  } catch (e) {
+    fs.rmSync(d, { recursive: true, force: true });
+    console.error(e);
+    r.end(`ERR That file could not be read as a song\n`);
+  }
+}
+const jobs = new Map(); // one stretch per song and setting, shared by whoever asks
+function stretch(r, id, u) {
+  const d = dir(id),
+    n = (k) => {
+      const v = Number(u.searchParams.get(k));
+      if (!Number.isFinite(v)) throw new Error('bad number');
+      return v;
+    },
+    bpm = Math.max(30, Math.min(220, n('bpm'))),
+    key = Math.max(-12, Math.min(12, n('key'))),
+    voice = Math.max(-8, Math.min(8, n('voice'))),
+    v = `${bpm}_${key}_${voice}`,
+    use = (u.searchParams.get('use') || '').split(',').filter((x) => /^\w+:[\d.]+:[\d.]+$/.test(x)),
+    rd = path.join(d, v, 'ready');
+  r.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+  if (fs.existsSync(rd) && (fs.readFileSync(rd, 'utf8') === 'all' || jobs.has(id + v))) return r.end('Ready\n');
+  let j = jobs.get(id + v);
+  if (!j) {
+    for (const [k, o] of jobs)
+      if (k.startsWith(id)) {
+        o.p.kill();
+        jobs.delete(k);
+      }
+    const old = fs
+      .readdirSync(d)
+      .filter((x) => /^[\d.]+_-?[\d.]+_-?[\d.]+$/.test(x) && x !== v)
+      .map((x) => [fs.statSync(path.join(d, x)).mtimeMs, x])
+      .sort((a, b) => b[0] - a[0])
+      .slice(1);
+    for (const [, x] of old) fs.rmSync(path.join(d, x), { recursive: true, force: true }); // keep the last one to go back to
+    const p = spawn(
+      'nice',
+      ['-n', '5', 'uv', 'run', '-q', path.join(ROOT, 'stretch.py'), d, String(bpm), String(key), String(voice), ...use],
+      { stdio: ['ignore', 'pipe', 'inherit'] },
+    );
+    j = { p, to: new Set(), ready: false };
+    jobs.set(id + v, j);
+    p.stdout.on('data', (b) => {
+      for (const x of j.to) x.write(b);
+      if (/Ready/.test(b)) {
+        for (const x of j.to) x.end();
+        j.to.clear();
+      }
+    });
+    p.on('close', (c) => {
+      jobs.delete(id + v);
+      for (const x of j.to) x.end(c ? 'ERR\n' : 'Ready\n');
+    });
+  }
+  j.to.add(r);
+  r.on('close', () => j.to.delete(r));
+}
+http
+  .createServer(async (q, r) => {
+    try {
+      const u = new URL(q.url, `http://${q.headers.host}`),
+        ok = /^(localhost|127\.0\.0\.1)(:\d+)?$/;
+      if (!ok.test(q.headers.host || '') || (q.headers.origin && !ok.test(new URL(q.headers.origin).host))) {
+        r.writeHead(403);
+        return r.end();
+      }
+      const m = u.pathname.match(/^\/api\/(\w+)(?:\/([^/]+))?(?:\/(\w+))?$/);
+      if (m) {
+        const [, a, id, act] = m;
+        if (a === 'songs' && !id)
+          return J(
+            r,
+            fs
+              .readdirSync(SONGS)
+              .filter((s) => fs.existsSync(path.join(SONGS, s, 'song.json')))
+              .map((s) => ({ id: s, title: JSON.parse(fs.readFileSync(path.join(SONGS, s, 'song.json'))).title })),
+          );
+        if (a === 'songs' && act === 'remix' && q.method === 'PUT') {
+          const b = await body(q);
+          JSON.parse(b);
+          fs.writeFileSync(path.join(dir(id), 'remix.json'), b);
+          return J(r, { ok: 1 });
+        }
+        if (a === 'songs' && act === 'mp4' && q.method === 'POST') {
+          dir(id);
+          return await toMp4(q, r, u);
+        }
+        if (a === 'songs' && act === 'stretch' && q.method === 'POST') return stretch(r, id, u);
+        if (a === 'import' && q.method === 'POST') return await importSong(q, r, u);
+        if (a === 'reveal' && q.method === 'POST') {
+          const f = path.join(OUT, path.basename(u.searchParams.get('f') || ''));
+          if (f.endsWith('.mp4') && fs.existsSync(f))
+            spawn(...(process.platform === 'darwin' ? ['open', ['-R', f]] : ['xdg-open', [OUT]])).on('error', () => {});
+          return J(r, { ok: 1 });
+        }
+        return J(r, { error: 'unknown' }, 404);
+      }
+      const w = decodeURIComponent(u.pathname),
+        base = w.startsWith('/songs/') ? SONGS : WEB,
+        p = path.normalize(path.join(base, w === '/' ? 'index.html' : w.replace(/^\/songs\//, '/')));
+      if (!p.startsWith(base + path.sep) || !fs.existsSync(p) || !fs.statSync(p).isFile()) {
+        r.writeHead(404);
+        return r.end();
+      }
+      const size = fs.statSync(p).size,
+        h = {
+          'content-type': MIME[path.extname(p).slice(1)] || 'application/octet-stream',
+          'cache-control': 'no-store',
+          'accept-ranges': 'bytes',
+        },
+        g = /bytes=(\d+)-(\d*)/.exec(q.headers.range || '');
+      if (g) {
+        const a = +g[1],
+          b = Math.min(size - 1, g[2] ? +g[2] : size - 1);
+        if (a > b) {
+          r.writeHead(416);
+          return r.end();
+        }
+        r.writeHead(206, { ...h, 'content-range': `bytes ${a}-${b}/${size}`, 'content-length': b - a + 1 });
+        return fs.createReadStream(p, { start: a, end: b }).pipe(r);
+      }
+      r.writeHead(200, { ...h, 'content-length': size });
+      fs.createReadStream(p).pipe(r);
+    } catch (e) {
+      console.error(e);
+      if (!r.headersSent) J(r, { error: String(e.message || e) }, 500);
+      else r.end();
+    }
+  })
+  .listen(PORT, '127.0.0.1', () => console.log(`Remix studio: http://localhost:${PORT}`));

@@ -1,0 +1,12 @@
+songs/
+exports/
+node_modules/
+__pycache__/
+.venv/
+.DS_Store
+.claude/
+*.mp3
+*.mp4
+*.wav
+*.flac
+*.pcm
