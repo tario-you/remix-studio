@@ -74,7 +74,63 @@ def played(s):
         nxt = dict(zip(starts, starts[1:]))
         for o in out:
             o[1] = max(o[1], min(4, nxt.get(o[0], o[0] + 4) - o[0]))
-    return [[c / 16, n / 16, p, v] for c, n, p, v in out if n > 0]
+    return checked(s, [o for o in out if o[1] > 0])
+
+
+def checked(s, out):
+    """a second look at the recording: drop notes whose pitch does not sound there, add loud held ones that were missed"""
+    _, _, _, lo, hi = RULE[s]
+    base, hop, T = 24, 512, int(song["bars"] * 16)
+    C = np.abs(librosa.cqt(load(s, 22050), sr=22050, hop_length=hop, fmin=440 * 2 ** ((base + tune - 69) / 12), n_bins=84))
+    dB = librosa.amplitude_to_db(C, ref=np.max)
+    at = lambda c: int((t0 + c / 16 / q) * 22050 / hop)
+
+    def real(o):
+        i, a = o[2] - base, at(o[0])
+        w = dB[:, a : max(a + 3, at(o[0] + o[1]))].mean(1)
+        return w[i] > max(w[i - 1], w[i + 1])
+
+    out = [o for o in out if at(o[0]) + 3 < dB.shape[1] and real(o)]
+    G = np.full((84, T), -80.0)
+    for c in range(T):
+        if at(c + 1) < dB.shape[1]:
+            G[:, c] = dB[:, at(c) : at(c + 1)].mean(1)
+    on = np.zeros((84, T + 2), bool)  # one step of slack either side
+    for c, n, p, _ in out:
+        on[p - base, max(0, c) : c + n + 2] = True
+    on = on[:, 1:-1] | on[:, :-2]
+    top = G.max(0)
+    loud = np.zeros((84, T), bool)
+    for i in range(max(1, lo - base), min(83, hi - base + 1)):
+        loud[i] = (top > -32) & (G[i] > top - 8) & (G[i] > np.maximum(G[i - 1], G[i + 1]) + 2) & ~on[i]
+        for o in (12, 19, 24, 28):
+            if i >= o:
+                loud[i] &= ~on[i - o]
+    ref = np.percentile(top, 95)
+    add = []
+    for i in range(84):  # low to high, so an overtone of an added note is not added too
+        c = 0
+        while c < T:
+            n = 0
+            while c + n < T and loud[i, c + n]:
+                n += 1
+            if n >= 2 and at_home(c / 16, i + base):
+                add.append([c, n, i + base, round(float(np.clip(10 ** ((G[i, c : c + n].mean() - ref) / 40), 0.4, 1)), 2)])
+                for o in (12, 19, 24, 28):
+                    if i + o < 84:
+                        loud[i + o, c : c + n] = False
+            c += n + 1
+    if s == "bass":  # one string at a time: only where nothing else plays
+        busy = np.zeros(T + 99, bool)
+        for c, n, *_ in out:
+            busy[c : c + n] = True
+        keep = []
+        for o in add:
+            if not busy[o[0] : o[0] + o[1]].any():
+                busy[o[0] : o[0] + o[1]] = True
+                keep.append(o)
+        add = keep
+    return [[c / 16, n / 16, p, v] for c, n, p, v in sorted(out + add)]
 
 
 def sung():
