@@ -1,5 +1,5 @@
 // Every sound in the panel: what it is called, what it does, how to hear it, and what its switch or slider changes.
-// hear: [label, (project, x) => ...] turns a bare voice + piano chorus into an example, stronger than you would mix it.
+// hear: [label, (project, x) => ...] turns the bare voice + low note chorus into an example, stronger than you would mix it.
 import { stutter, putFx } from './remix.js';
 const set = (o) => (p) => Object.assign(p.master, o);
 const layer = (tr, vol) => (p, x) => x.put(tr, vol);
@@ -10,7 +10,7 @@ export const DJ = [
     name: 'Held synth',
     why: 'Organ-like chords that never die off.',
     track: 'hold',
-    hear: [['Play', (p, x) => (x.mute('strings'), x.put('hold', -3))]],
+    hear: [['Play', (p, x) => (x.mute('line'), x.put('hold', -3))]],
   },
   {
     name: 'Dip on each beat',
@@ -24,7 +24,12 @@ export const DJ = [
     beat: true,
     hear: [['Play', (p, x) => (x.put('hold', -5), x.beat(), (p.pump = 0.8))]],
   },
-  { name: 'Strings', why: 'Real violins and cellos, held.', track: 'strings', hear: [['Play', () => {}]] },
+  {
+    name: 'Strings',
+    why: 'Real violins and cellos, held.',
+    track: 'strings',
+    hear: [['Play', (p, x) => (x.mute('line'), x.put('strings', -4))]],
+  },
   { name: 'Guzheng', why: 'Plucked Chinese-style zither.', track: 'zither', hear: [['Play', layer('zither', -1)]] },
   {
     name: 'Guzheng sweep',
@@ -51,6 +56,7 @@ export const DJ = [
   { name: 'Deep hit', why: 'One low boom right on the drop.', fx: 'impact', hear: [['Play', (p, x) => x.fx('impact')]] },
 ];
 export const SOUNDS = [
+  { name: 'Low note', why: 'One soft low note at a time, held under the words.', track: 'line', hear: [['Play', () => {}]] },
   { name: 'Pad', why: 'Soft, blurry chords behind everything.', track: 'pad', hear: [['Play', layer('pad', 1)]] },
   { name: 'Supersaw', why: 'Huge, wide, emotional wall of synth.', track: 'saw', hear: [['Play', layer('saw', 5)]] },
   { name: 'Pluck / arp', why: 'Short notes running around, sparkly.', track: 'pluck', hear: [['Play', layer('pluck', 3)]] },
@@ -80,7 +86,7 @@ export const SOUNDS = [
     amount: { at: 'master', id: 'room', max: 1.1 },
     hear: [
       ['Dry', set({ room: 0 })],
-      ['Wet', (p) => ((p.master.room = 1.1), (p.tracks.vocals.rev = 0.8), (p.tracks.strings.rev = 0.6))],
+      ['Wet', (p) => ((p.master.room = 1.1), (p.tracks.vocals.rev = 0.8), (p.tracks.line.rev = 0.6))],
     ],
   },
   {
@@ -140,7 +146,7 @@ export const MORE = [
     name: "The song's piano",
     why: 'From the real song. Each note fades. 111 of 120 DJ songs barely use one.',
     track: 'piano',
-    hear: [['Play', (p, x) => (x.mute('strings'), x.show('piano', 0))]],
+    hear: [['Play', (p, x) => (x.mute('line'), x.show('piano', 0))]],
   },
   { name: 'Bells', why: 'Clean music-box notes.', track: 'bells', hear: [['Play', layer('bells', -2)]] },
   { name: 'Beat', why: 'New kick, snare and hats.', track: 'kit', hear: [['Play', layer('kit', -3)]] },

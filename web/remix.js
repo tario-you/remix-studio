@@ -360,8 +360,8 @@ export function build(song, pk, plan = autoPlan(song)) {
     v: 2,
     title: `${song.title} · slowed`,
     bpm: Math.round(song.bpm * 0.75),
-    key: 1,
-    voice: 0.5,
+    key: 0,
+    voice: 0,
     swing: 0.35,
     pump: 0,
     from,
@@ -381,6 +381,7 @@ export function build(song, pk, plan = autoPlan(song)) {
       other: tr(-9, 0.25, 0, 0.86, 150),
       bass: tr(-13, 0, 0, 0.66, 130),
       drums: tr(-5, 0.05, 0, 1, 0, 0, true),
+      line: tr(-8, 0.3, 0, 0.8, 40, 0, true),
       hold: tr(-9, 0.12, 0, 0.72, 90, 0, true),
       strings: tr(-4, 0.3, 0, 0.93, 60, 0, true),
       zither: tr(-9, 0.3, 0.1, 0.95, 120, 0.15, true),
@@ -399,9 +400,9 @@ export function build(song, pk, plan = autoPlan(song)) {
 
 // places to start from. `plans` is the song's own plan.json, when it has one
 export const FEELS = [
+  { id: 'one', name: 'Voice + one low note', why: 'Just the voice, slowed, over one soft held note at a time.' },
   { id: 'dj', name: 'DJ style, no drums', why: 'Held synth, strings and bass that dip on each beat.' },
   { id: 'kick', name: 'DJ style with the kick', why: 'The same, plus the kick Douyin remixes use.' },
-  { id: 'strings', name: 'Voice + strings', why: 'Close and dry. Real strings that hold.' },
   { id: 'real', name: 'The real song, just slowed', why: 'Nothing added. Drums out.' },
 ];
 // risers, falls and hits go where one part turns into the next
@@ -452,8 +453,43 @@ export const beat = (p, on) => {
   Object.assign(p.tracks.kit, { hide: !on, mute: !on, vol: -8 });
   return p;
 };
+// one low held note at a time, under several words. It moves only when the song's harmony moves.
+export function line(p, song, plan) {
+  p.clips = p.clips.filter((c) => c.tr !== 'line');
+  let last = 45,
+    k = null;
+  const free = (r) =>
+    [r + 36, r + 48].filter((m) => m >= 36 && m <= 50).sort((a, b) => Math.abs(a - last) - Math.abs(b - last))[0];
+  plan.forEach((s, i) => {
+    const at = p.sections[i].at;
+    if (s.kind === 'rest' && k) {
+      // no singing: the note that is sounding just carries on
+      const P = p.pats[k];
+      P.notes.at(-1)[1] += s.len;
+      P.len += s.len;
+      p.clips.at(-1).len += s.len;
+      return;
+    }
+    const notes = [],
+      from = s.band ?? s.src;
+    for (let h = 0; h < s.len * 2; h++) {
+      const c = song.chords[from * 2 + h];
+      if (!c) break;
+      const m = free(c[0]);
+      if (notes.at(-1)?.[2] === m) notes.at(-1)[1] += 0.5;
+      else notes.push([h / 2, 0.5, m, 0.8]);
+      last = m;
+    }
+    k = `line-${s.name}`.toLowerCase().replace(/\s+/g, '-');
+    p.pats[k] = { name: s.name, tr: 'line', kind: 'notes', len: s.len, notes };
+    p.clips.push({ id: `l${i}`, tr: 'line', at, len: s.len, src: 0, pat: k });
+  });
+  p.clips.at(-1).fo = 1;
+  return p;
+}
 export function feel(id, song, pk, plans, keep) {
-  const p = build(song, pk, plans?.[id === 'real' ? 'real' : 'clean'] || undefined),
+  const plan = plans?.[id] || plans?.clean || autoPlan(song),
+    p = build(song, pk, plan),
     t = p.tracks,
     dj = id === 'dj' || id === 'kick',
     show = (k, on) => Object.assign(t[k], { hide: !on, mute: !on });
@@ -463,7 +499,8 @@ export function feel(id, song, pk, plans, keep) {
   if (id === 'real')
     for (const k of ['piano', 'guitar', 'other', 'bass'])
       (show(k, true), Object.assign(t[k], { vol: 0, pan: 0, rev: 0, dly: 0, lp: 1, hp: 0 }));
-  else show('strings', true);
+  else show(id === 'one' ? 'line' : 'strings', true);
+  line(p, song, plan);
   t.piano.lp = 0.97;
   t.sub.vol = -7;
   if (dj) {

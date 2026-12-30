@@ -586,7 +586,7 @@ export function paint(c, S, L, hits) {
     const pt = p.pats[S.pat],
       tr = pt?.tr;
     if (!V || r.w > 200) {
-      const kinds = ['hold', 'strings', 'zither', 'pad', 'saw', 'pluck', 'chops', 'bells', 'sub'];
+      const kinds = ['line', 'hold', 'strings', 'zither', 'pad', 'saw', 'pluck', 'chops', 'bells', 'sub'];
       let X = r.x + 74;
       for (const k of kinds.filter((k) => S.row[k] != null)) {
         if (X > r.x + r.w - 60) break;

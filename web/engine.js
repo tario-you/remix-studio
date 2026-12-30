@@ -11,7 +11,8 @@ export const TRACKS = [
   ['other', 'Other', 'audio', '#6fbf8f'],
   ['bass', 'Bass', 'audio', '#8d7be0'],
   ['drums', 'Drums', 'audio', '#b0876a'],
-  ['hold', 'Held synth', 'notes', '#e8a13a'],
+  ['line', 'Low note', 'notes', '#e8a13a'],
+  ['hold', 'Held synth', 'notes', '#c9b45a'],
   ['strings', 'Strings', 'notes', '#d98a6a'],
   ['zither', 'Guzheng', 'notes', '#b7c46a'],
   ['pad', 'Pad', 'notes', '#4fb5b0'],
@@ -204,7 +205,9 @@ export class Assets {
     // recorded notes and effects in web/kit, read the first time something needs them
     this.meta ??= await (await fetch('/kit/kit.json')).json();
     this.smp ??= {};
-    const want = ['strings', 'zither'].filter((k) => !p.tracks[k].hide).flatMap((k) => this.meta[k].map((n) => k + n[0]));
+    const want = ['strings', 'zither']
+      .filter((k) => !p.tracks[k].hide || (k === 'strings' && !p.tracks.line.hide))
+      .flatMap((k) => this.meta[k].map((n) => k + n[0]));
     if (!p.tracks.fx.hide) want.push(...p.clips.filter((c) => this.meta.fx[c.fx]).map((c) => c.fx));
     await Promise.all(
       [...new Set(want)].map(async (n) => {
@@ -452,18 +455,20 @@ export class Graph {
       n.start(t, h.a - r.a, h.b - h.a);
       return;
     }
-    if (tr === 'strings' || tr === 'zither') {
+    if (tr === 'strings' || tr === 'zither' || tr === 'line') {
       // the nearest recorded note, retuned; strings loop inside their steady part, so they hold as long as the chord does
       const w = midi + p.key + (song.tune || 0),
-        q = this.A.meta?.[tr].reduce((a, b) => (Math.abs(b[0] - w) < Math.abs(a[0] - w) ? b : a)),
-        b = q && this.A.smp[tr + q[0]];
+        kit = tr === 'zither' ? tr : 'strings',
+        q = this.A.meta?.[kit].reduce((a, b) => (Math.abs(b[0] - w) < Math.abs(a[0] - w) ? b : a)),
+        b = q && this.A.smp[kit + q[0]];
       if (!b) return;
       const n = new AudioBufferSourceNode(c, { buffer: b, playbackRate: 2 ** ((w - q[0] - q[1] / 100) / 12) }),
-        held = tr === 'strings';
+        held = kit === 'strings',
+        one = tr === 'line'; // eases in and hands over to the next note, like one bow
       if (held) Object.assign(n, { loop: true, loopStart: q[2], loopEnd: q[3] });
       g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(v, t + (held ? 0.09 : 0.003));
-      if (held) g.gain.setTargetAtTime(0, t + d - 0.02, 0.11);
+      g.gain.linearRampToValueAtTime(v, t + (one ? 0.18 : held ? 0.09 : 0.003));
+      if (held) g.gain.setTargetAtTime(0, t + d - 0.02, one ? 0.07 : 0.11);
       n.connect(g).connect(out);
       this._keep(n, g);
       n.start(t, held ? 0.12 : 0);

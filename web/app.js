@@ -163,6 +163,7 @@ const pickPats = () => {
   if (!S.p.pats[S.beat]) S.beat = k.find((x) => S.p.pats[x].kind === 'steps');
   if (!S.p.pats[S.pat] || S.p.tracks[S.p.pats[S.pat].tr].hide)
     S.pat =
+      find('line') ||
       find('hold') ||
       find('strings') ||
       find('bells') ||
@@ -186,12 +187,18 @@ async function open(song) {
   S.plans = plan.ok ? await plan.json() : null;
   const have = await fetch(`${b}/remix.json`);
   S.p = have.ok ? await have.json() : null;
-  if (S.p?.v !== 2) S.p = fresh('dj');
+  if (S.p?.v !== 2) S.p = fresh('one');
   if (!S.p.tracks.hold) {
     // saved before these sounds existed: add them, switched off
-    const n = fresh('strings');
+    const n = fresh('one');
     for (const k of ['hold', 'strings', 'zither']) S.p.tracks[k] = { ...n.tracks[k], hide: true, mute: true };
     S.p.clips.push(...n.clips.filter((c) => ['hold', 'strings', 'zither'].includes(c.tr)).map((c) => ({ ...c, id: `n${c.id}` })));
+    S.p.pats = { ...n.pats, ...S.p.pats };
+  }
+  if (!S.p.tracks.line) {
+    const n = fresh('one');
+    S.p.tracks.line = { ...n.tracks.line, hide: true, mute: true };
+    S.p.clips.push(...n.clips.filter((c) => c.tr === 'line'));
     S.p.pats = { ...n.pats, ...S.p.pats };
   }
   if (S.p.loop.b - S.p.loop.a < 1) S.p.loop = { on: false, a: 1, b: 9 };
@@ -306,7 +313,7 @@ export async function exportMp4() {
       V.bar = Math.min(p.end, p.from + Math.max(0, i / FPS - 0.02) / bs);
       const on = (tr) => !p.tracks[tr].hide && p.clips.findLast((c) => c.tr === tr && V.bar >= c.at && V.bar < c.at + c.len)?.pat;
       V.beat = on('kit') || V.beat;
-      V.pat = on('chops') || on('pluck') || on('bells') || on('hold') || on('strings') || on('pad') || V.pat;
+      V.pat = on('line') || on('chops') || on('pluck') || on('bells') || on('hold') || on('strings') || on('pad') || V.pat;
       const kk = `${V.beat}|${V.pat}`;
       if (kk !== key) {
         key = kk;
@@ -445,7 +452,7 @@ const hearFeel = (id) => () => {
   return only(p, at - 0.3, at + 4);
 };
 const example = (row, fn) => async () => {
-  const p = fresh('strings', S.p),
+  const p = fresh('one', S.p),
     sec = p.sections.find((s) => s.name === 'Last hook') || p.sections[0],
     a = sec.at,
     b = a + 2,
@@ -703,7 +710,7 @@ const down = {
   async reset() {
     const r = await fetch(`songs/${id}/remix.default.json`);
     mark();
-    S.p = r.ok ? await r.json() : fresh('dj');
+    S.p = r.ok ? await r.json() : fresh('one');
     pickPats();
     resized();
     touched();
