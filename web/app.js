@@ -610,7 +610,7 @@ const loadShots = async () => {
   // any list in the clips folder; one caught half written is picked up at the next look
   const l = (
     await Promise.all(
-      ['songs', 'hunt'].map((f) =>
+      ['songs', 'hunt', 'packs'].map((f) =>
         fetch(`/songs/_clips/${f}.json`, { cache: 'no-store' })
           .then((r) => (r.ok ? r.json() : []))
           .catch(() => shots.all.filter((a) => a.list === f))
