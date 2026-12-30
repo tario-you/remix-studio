@@ -4,23 +4,23 @@ import { stutter, putFx } from './remix.js';
 const set = (o) => (p) => Object.assign(p.master, o);
 const layer = (tr, vol) => (p, x) => x.put(tr, vol);
 
-// what twelve slowed Chinese DJ hits have in common, then the free recordings that match
+// what 120 popular Chinese DJ songs have in common, then the free recordings that match
 export const DJ = [
   {
     name: 'Held synth',
-    why: 'Organ-like chords that never die off. In 12 of 12 songs.',
+    why: 'Organ-like chords that never die off.',
     track: 'hold',
     hear: [['Play', (p, x) => (x.mute('strings'), x.put('hold', -3))]],
   },
   {
     name: 'Dip on each beat',
-    why: 'The held sounds duck and jump back. In 12 of 12 songs.',
+    why: 'The held sounds duck and jump back. In 112 of 120 songs.',
     amount: { id: 'pump', max: 1 },
     hear: [['Play', (p, x) => (x.put('hold', -3), x.put('sub', -5), (p.pump = 1))]],
   },
   {
     name: 'DJ kick',
-    why: 'A kick on every beat. In 12 of 12 songs.',
+    why: 'A kick on every beat. In 106 of 120 songs.',
     beat: true,
     hear: [['Play', (p, x) => (x.put('hold', -5), x.beat(), (p.pump = 0.8))]],
   },
@@ -138,7 +138,7 @@ export const SOUNDS = [
 export const MORE = [
   {
     name: "The song's piano",
-    why: 'The piano from the real song. Each note fades.',
+    why: 'From the real song. Each note fades. 111 of 120 DJ songs barely use one.',
     track: 'piano',
     hear: [['Play', (p, x) => (x.mute('strings'), x.show('piano', 0))]],
   },
