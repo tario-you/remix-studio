@@ -1,7 +1,7 @@
 {
-  "name": "remix-studio",
+  "name": "tiktok-dj-mix",
   "version": "0.1.0",
-  "description": "Drop in a song and get a slowed, layered remix you can see and edit, FL Studio style.",
+  "description": "Make TikTok and Douyin style DJ remixes you can see and edit, FL Studio style.",
   "type": "module",
   "private": true,
   "license": "MIT",

@@ -1,6 +1,6 @@
-# Remix studio
+# tiktok-dj-mix
 
-Drop in a song. Get a slowed, layered 氛围感 remix that starts on the best part, laid out like FL Studio so you can see and change every layer.
+Make the DJ remixes you hear on TikTok and Douyin. Drop in a song and get a slowed 氛围感 version that starts on the best part, laid out like FL Studio, so you can see, hear and change every layer. Then drop in DJ shouts and export an MP4.
 
 ![The studio with a song loaded](docs/screenshot.png)
 
@@ -15,10 +15,12 @@ brew install node uv ffmpeg rubberband
 ```
 
 ```bash
-git clone https://github.com/tario-you/remix-studio && cd remix-studio && npm start
+git clone https://github.com/tario-you/tiktok-dj-mix && cd tiktok-dj-mix && npm start
 ```
 
 Open http://localhost:4317 in Chrome and drop a song on the page. The first song downloads the stem and beat models, so it takes longer.
+
+`node keep.mjs` starts the studio again whenever it stops.
 
 ## What it does to a song
 
@@ -28,7 +30,7 @@ Open http://localhost:4317 in Chrome and drop a song on the page. The first song
 4. Reads each part into notes: piano, guitar, strings, bass, and the notes sung.
 5. Starts on the hook with the song's own music and no drums.
 
-It starts clean on purpose. Held synth, strings, 808, guzheng, risers, a DJ kick, pad, supersaw, plucks, vocal chops, stutter, harmony, a beat and more are in the **Sounds** panel, each with a play button so you can hear it first.
+It starts clean on purpose. Held synth, strings, 808, guzheng, risers, a DJ kick, pad, supersaw, plucks, vocal chops, stutter, harmony, a beat and more are in the **Sounds** panel under **Sounds and effects**, each with a play button so you can hear it first.
 
 Then you change what you want and press **Export MP4**. The video is the studio itself, playing.
 
@@ -45,7 +47,7 @@ Then you change what you want and press **Export MP4**. The video is the studio 
 | Edit a note in a part | That section switches from the recording to a recorded piano, guitar, strings or bass playing your notes. **Real instruments** switches all of them |
 | Drag a sung note up or down | Change what the singer sings there. Right-click silences it |
 | Scroll over the piano roll | Move around. With Cmd or Ctrl, zoom |
-| **DJ clips** | Your own folder of shouts and hooks. Play one, search the words, then press Add or drag it onto the timeline |
+| **DJ clips** | Shouts, hooks, MC lines, DJ tags and one-shots. Play one, search the words in English or Chinese, then press Add or drag it onto the timeline |
 | Drag a clip, or its edge | Move it, or make it longer or shorter |
 | Shift-drag a clip | Copy it |
 | S | Split the selected clip at the playhead |
@@ -57,13 +59,30 @@ Then you change what you want and press **Export MP4**. The video is the studio 
 
 ## DJ clips
 
-The page reads `songs/_clips/`, which stays on your computer. Put each clip there as `<id>.flac` and list it in `songs/_clips/hunt.json`:
+The voices DJs drop into a remix: "Everybody dance now", "Put your hands up", 喊麦 lines, name tags. No clips come with this repo, because the recordings belong to other people. You add your own, and they stay on your computer.
+
+Put each clip in `songs/_clips/` as `<id>.flac`, and list it in `songs/_clips/songs.json`:
 
 ```json
-[{ "id": "hands-up", "text": "Put your hands up", "zh": "举起双手", "kind": "hype", "from": "Artist, Song, Year", "sec": 1.8 }]
+[
+  {
+    "id": "hands-up",
+    "text": "Put your hands up",
+    "zh": "举起双手",
+    "kind": "hype",
+    "from": "Artist, Song, Year",
+    "url": "https://...",
+    "sec": 1.8
+  }
+]
 ```
 
-`kind` is `hype`, `hook`, `mc`, `tag` or `shot`.
+- `kind` is `hype`, `hook`, `mc`, `tag` or `shot`. Each has its own button on the page.
+- `text`, `zh` and `from` are what the search looks through.
+- `sec` is the clip's length in seconds.
+- `hunt.json` and `packs.json` in the same folder are read too, if you want to keep separate lists.
+
+New clips show up on an open page within 15 seconds.
 
 ## Remix with an AI agent
 
@@ -75,7 +94,7 @@ Each remix is one file, `songs/<id>/remix.json`: clips, notes, mixer and effects
 - Songs need a steady tempo in 4/4.
 - The notes are read by a model, so some are missing or wrong. Until you edit a part you hear the recording.
 - With **Pitch on its own**, a new speed, pitch or tone takes a few seconds to render. The pitches either side are then made ahead, so the next click is instant.
-- Use music you have the right to use. Sharing a remix of someone else's song may need their permission.
+- Use music and clips you have the right to use. Sharing a remix of someone else's song may need their permission.
 
 ## Built with
 
