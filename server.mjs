@@ -134,7 +134,7 @@ async function importSong(q, r, u) {
   try {
     await pipeline(q, fs.createWriteStream(f));
     await run('uv', ['run', '-q', path.join(ROOT, 'prep.py'), f, d, name], (s) => {
-      for (const l of s.split('\n')) if (/^(Reading|Splitting|Finding|Drawing)/.test(l)) r.write(l + '\n');
+      for (const l of s.split('\n')) if (/^(Reading|Splitting|Finding|Drawing|Taking)/.test(l)) r.write(l + '\n');
     });
     r.end(`OK ${id}\n`);
   } catch (e) {
@@ -143,59 +143,96 @@ async function importSong(q, r, u) {
     r.end(`ERR That file could not be read as a song\n`);
   }
 }
-const jobs = new Map(); // one stretch per song and setting, shared by whoever asks
+// Making a tempo, key and voice. What was asked for comes first; then, while nothing else is asked, the pitches
+// either side of it, so the next click on Lower or Higher is instant.
+const jobs = new Map(); // song id -> the one running
+const made = (d, t) => {
+  const f = path.join(d, `${t.bpm}_${t.key}_${t.voice}`, 'made');
+  const l = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n') : [];
+  return t.now.every((s) => l.includes(t.parts(s)));
+};
+function make(id, d, t, nice, next) {
+  const dirOf = path.join(d, `${t.bpm}_${t.key}_${t.voice}`),
+    p = spawn(
+      'nice',
+      [
+        '-n',
+        nice,
+        'uv',
+        'run',
+        '-q',
+        path.join(ROOT, 'stretch.py'),
+        d,
+        `${t.bpm}`,
+        `${t.key}`,
+        `${t.voice}`,
+        ...t.use,
+        `now=${t.now}`,
+      ],
+      { stdio: ['ignore', 'pipe', 'inherit'] },
+    ),
+    j = { p, t, to: new Set() };
+  jobs.set(id, j);
+  p.stdout.on('data', (b) => j.to.forEach((x) => x.write(b)));
+  p.on('close', (c) => {
+    if (c === 0) fs.appendFileSync(path.join(dirOf, 'made'), t.now.map((s) => t.parts(s) + '\n').join(''));
+    for (const x of j.to) x.end(c ? 'ERR\n' : 'Ready\n');
+    if (jobs.get(id) !== j) return;
+    jobs.delete(id);
+    if (c === 0) next?.();
+  });
+  return j;
+}
 function stretch(r, id, u) {
   const d = dir(id),
-    n = (k) => {
+    n = (k, lo, hi) => {
       const v = Number(u.searchParams.get(k));
       if (!Number.isFinite(v)) throw new Error('bad number');
-      return v;
+      return Math.max(lo, Math.min(hi, v));
     },
-    bpm = Math.max(30, Math.min(220, n('bpm'))),
-    key = Math.max(-12, Math.min(12, n('key'))),
-    voice = Math.max(-8, Math.min(8, n('voice'))),
-    v = `${bpm}_${key}_${voice}`,
-    use = (u.searchParams.get('use') || '').split(',').filter((x) => /^\w+:[\d.]+:[\d.]+$/.test(x)),
-    rd = path.join(d, v, 'ready');
+    l = (k, re) => (u.searchParams.get(k) || '').split(',').filter((x) => re.test(x)),
+    use = l('use', /^\w+:[\d.]+:[\d.]+$/),
+    t = {
+      bpm: n('bpm', 30, 220),
+      key: n('key', -12, 12),
+      voice: n('voice', -8, 8),
+      use,
+      now: l('now', /^\w+$/),
+      parts: (s) => use.filter((x) => x.startsWith(`${s}:`)).join(',') || `${s}:all`,
+    },
+    same = (a) =>
+      a &&
+      a.bpm === t.bpm &&
+      a.key === t.key &&
+      a.voice === t.voice &&
+      t.now.every((s) => a.now.includes(s) && a.parts(s) === t.parts(s)),
+    near = () => {
+      const k = [-1, 1, -2, 2, -3].map((x) => t.key + x).filter((x) => x >= -8 && x <= 10),
+        next = k.map((key) => ({ ...t, key })).find((x) => !made(d, x));
+      if (next && !jobs.has(id)) make(id, d, next, '15', near);
+    };
   r.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
-  if (
-    fs.existsSync(rd) &&
-    fs.existsSync(path.join(d, v, 'harmony.pcm')) &&
-    (fs.readFileSync(rd, 'utf8') === 'all' || jobs.has(id + v))
-  )
-    return r.end('Ready\n');
-  let j = jobs.get(id + v);
+  let j = jobs.get(id);
+  const done = made(d, t);
+  if (j && !(same(j.t) && !done)) {
+    jobs.delete(id);
+    j.p.kill();
+    j = null;
+  }
+  if (done) {
+    r.end('Ready\n');
+    fs.utimesSync(path.join(d, `${t.bpm}_${t.key}_${t.voice}`), new Date(), new Date());
+    return near();
+  }
   if (!j) {
-    for (const [k, o] of jobs)
-      if (k.startsWith(id)) {
-        o.p.kill();
-        jobs.delete(k);
-      }
     const old = fs
       .readdirSync(d)
-      .filter((x) => /^[\d.]+_-?[\d.]+_-?[\d.]+$/.test(x) && x !== v)
+      .filter((x) => /^[\d.]+_-?[\d.]+_-?[\d.]+$/.test(x))
       .map((x) => [fs.statSync(path.join(d, x)).mtimeMs, x])
       .sort((a, b) => b[0] - a[0])
-      .slice(1);
-    for (const [, x] of old) fs.rmSync(path.join(d, x), { recursive: true, force: true }); // keep the last one to go back to
-    const p = spawn(
-      'nice',
-      ['-n', '5', 'uv', 'run', '-q', path.join(ROOT, 'stretch.py'), d, String(bpm), String(key), String(voice), ...use],
-      { stdio: ['ignore', 'pipe', 'inherit'] },
-    );
-    j = { p, to: new Set(), ready: false };
-    jobs.set(id + v, j);
-    p.stdout.on('data', (b) => {
-      for (const x of j.to) x.write(b);
-      if (/Ready/.test(b)) {
-        for (const x of j.to) x.end();
-        j.to.clear();
-      }
-    });
-    p.on('close', (c) => {
-      jobs.delete(id + v);
-      for (const x of j.to) x.end(c ? 'ERR\n' : 'Ready\n');
-    });
+      .slice(12);
+    for (const [, x] of old) fs.rmSync(path.join(d, x), { recursive: true, force: true });
+    j = make(id, d, t, '5', near);
   }
   j.to.add(r);
   r.on('close', () => j.to.delete(r));

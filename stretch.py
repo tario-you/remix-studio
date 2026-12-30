@@ -2,10 +2,10 @@
 # requires-python = ">=3.10,<3.13"
 # dependencies = ["numpy", "soundfile", "soxr", "librosa"]
 # ///
-"""stretch.py SONGDIR BPM KEY VOICE  -> SONGDIR/BPM_KEY_VOICE/*.pcm : new tempo, new key, and a voice whose size moves on its own
+"""stretch.py SONGDIR BPM KEY VOICE [STEM:FROM:TO ...] [now=STEM,...]  -> SONGDIR/BPM_KEY_VOICE/*.pcm : new tempo, new key, and a voice whose size moves on its own
 stretch.py SONGDIR BPM KEY VOICE --take FROM TO OUT  -> just those source seconds of the voice, as one file"""
 
-import sys, os, json, subprocess, tempfile, shutil
+import sys, os, json, signal, subprocess, tempfile, shutil, threading
 import numpy as np, soundfile as sf, soxr
 from concurrent.futures import ThreadPoolExecutor
 
@@ -45,7 +45,7 @@ def render(y, s, name, t0=0.0):
     p = f"{tmp}/{name}"
     if np.abs(y).max() < 1e-4:
         return np.zeros((int(len(y) * R) + 1, 2), "f4")
-    sung = s in ("vocals", "harmony")
+    sung = s in ("vocals", "harmony", "air")
     r = 2 ** (voice / 12) if sung else 1.0
     k = 0 if s == "drums" else key
     up = thirds(y, t0) if s == "harmony" else None
@@ -69,7 +69,7 @@ def render(y, s, name, t0=0.0):
 def job(a):
     s, i, x, n = a
     st = max(0, i * CUT - PAD)
-    return s, i, st, render(x[st : min(n, (i + 1) * CUT + PAD)], s, f"{s}{i}", st / SR)
+    return s, i, st, render(x[st : min(n, (i + 1) * CUT + PAD)].astype("f4") / 32768, s, f"{s}{i}", st / SR)
 
 
 if "--take" in sys.argv:
@@ -82,47 +82,54 @@ if "--take" in sys.argv:
     shutil.rmtree(tmp, ignore_errors=True)
     sys.exit()
 
-X = {s: np.fromfile(f"{d}/{s}.pcm", "<i2").reshape(-1, 2).astype("f4") / 32768 for s in song["stems"]}
+# every stem is made in 12 s pieces, each noted in `pieces` when it is in, so a stopped run is picked up and nothing is made twice
+X = {s: np.memmap(f"{d}/{s}.pcm", "<i2", "r").reshape(-1, 2) for s in song["stems"]}
 X["harmony"] = X["vocals"]
-use = {}  # STEM:FROM:TO in source seconds, the parts the remix plays
+use = {}  # STEM:FROM:TO in source seconds, the parts the remix plays; now=STEM,STEM is what is switched on
 for a in sys.argv[5:]:
-    k, lo, hi = a.split(":")
-    use.setdefault(k, []).append((float(lo) - 3, float(hi) + 3))
-N = {s: int(len(x) * R) for s, x in X.items()}
+    if ":" in a:
+        k, lo, hi = a.split(":")
+        use.setdefault(k, []).append((float(lo), float(hi)))
+want = [s for a in sys.argv[5:] if a.startswith("now=") for s in a[4:].split(",") if s in X] or [s for s in X if s != "harmony"]
 F = int(0.05 * SR)
-now = lambda s, i: any(lo * SR < (i + 1) * CUT and hi * SR > i * CUT for lo, hi in use.get(s, [])) if use else True
-jobs = sorted(
-    [(s, i, x, len(x)) for s, x in X.items() for i in range(int(np.ceil(len(x) / CUT))) if s != "harmony" or now(s, i)],
-    key=lambda j: (not now(j[0], j[1]), j[0] == "harmony"),
-)
-first = sum(now(j[0], j[1]) and j[0] != "harmony" for j in jobs)
-sung = sum(now(j[0], j[1]) for j in jobs)
-shutil.rmtree(out, ignore_errors=True)
-os.makedirs(out)
-Y = {s: np.memmap(f"{out}/{s}.pcm", "<i2", "w+", shape=(N[s], 2)) for s in X}
-with ThreadPoolExecutor(2) as ex:
+now = lambda s, i: any(lo * SR < (i + 1) * CUT and hi * SR > i * CUT for lo, hi in use[s]) if s in use else True
+os.makedirs(out, exist_ok=True)
+log = f"{out}/pieces"
+have = set(open(log).read().split()) if os.path.exists(log) else set()
+jobs = [
+    (s, i, X[s], len(X[s])) for s in want for i in range(int(np.ceil(len(X[s]) / CUT))) if now(s, i) and f"{s}:{i}" not in have
+]
+Y, busy = {}, threading.Lock()
+for s in want:
+    n = int(len(X[s]) * R)
+    f = f"{out}/{s}.pcm"
+    Y[s] = np.memmap(f, "<i2", "r+" if os.path.exists(f) else "w+", shape=(n, 2))
+
+
+def leave(*_):
+    if busy.acquire(timeout=2):  # never halfway through writing a piece
+        shutil.rmtree(tmp, ignore_errors=True)
+        os._exit(1)
+
+
+signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=leave).start())
+with ThreadPoolExecutor(4) as ex:
     for done, (s, i, st, z) in enumerate(ex.map(job, jobs), 1):
         y = Y[s]
-        a, b = int(i * CUT * R), min(N[s], int((i + 1) * CUT * R) + F)
+        a, b = int(i * CUT * R), min(len(y), int((i + 1) * CUT * R) + F)
         o = int(st * R)
         g = z[a - o : b - o]
         w = np.ones(len(g), "f4")
         t = np.arange(F) / F
         if i:
             w[:F] *= np.sin(t * np.pi / 2) ** 2
-        if b < N[s]:
+        if b < len(y):
             w[-F:] *= np.cos(t * np.pi / 2)[: len(w[-F:])] ** 2
-        y[a : a + len(g)] += (np.clip(g * w[:, None], -1, 1) * 32767).astype("<i2")
-        if done <= first:
-            print(f"Stretching {100 * done // first}%", flush=True)
-        if done == sung:
-            Y["harmony"].flush()
-            open(f"{out}/harmony.ok", "w").close()
-        if done == first:
-            [v.flush() for v in Y.values()]
-            open(f"{out}/ready", "w").write("part")
-            print("Ready", flush=True)
+        with busy:
+            y[a : a + len(g)] += (np.clip(g * w[:, None], -1, 1) * 32767).astype("<i2")
+            with open(log, "a") as f:
+                f.write(f"{s}:{i}\n")
+        print(f"Stretching {100 * done // len(jobs)}%", flush=True)
 [v.flush() for v in Y.values()]
-open(f"{out}/ready", "w").write("all")
 shutil.rmtree(tmp, ignore_errors=True)
-print("Done", flush=True)
+print("Ready", flush=True)

@@ -19,7 +19,7 @@ const hex = (h, a) => {
   const n = parseInt(h.slice(1), 16);
   return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
 };
-export const LW = 118,
+export const LW = 150,
   RUL = 24;
 export const rows = (p) => TRACKS.filter((t) => !p.tracks[t.id].hide);
 export function layout(W, H, video, p, hear) {
@@ -358,8 +358,6 @@ export function paint(c, S, L, hits) {
   box('voice', 'Voice', sg(p.voice), 82, 'Up sounds more like a woman, down more like a man');
   x += 8;
   const mk = [
-    ['room', 'Reverb', p.master.room / 1.1],
-    ['echo', 'Echo', p.master.echo / 2],
     ['warm', 'Warm', p.master.warm],
     ['wobble', 'Wobble', p.master.wobble],
   ];
@@ -371,8 +369,6 @@ export function paint(c, S, L, hits) {
         p: k,
         cur: 'ns-resize',
         tip: {
-          echo: 'How loud the repeats are',
-          room: 'How big the space sounds',
           warm: 'Darker, softer top end',
           wobble: 'Slow tape drift',
         }[k],
@@ -486,9 +482,11 @@ export function paint(c, S, L, hits) {
       m = t && p.tracks[t.id];
     c.fillStyle = col;
     c.fillRect(P.x, y, 4, L.rowH - 1);
-    txt(c, t ? t.name : 'Filter sweep', P.x + 11, y + L.rowH / 2, m?.mute ? C.dim : C.text, F(11, 550), 'left', LW - 48);
+    const tall = t && L.rowH >= 62, // room for its own controls
+      ny = tall ? 14 : L.rowH / 2;
+    txt(c, t ? t.name : 'Filter sweep', P.x + 11, y + ny, m?.mute ? C.dim : C.text, F(11, 550), 'left', LW - 48);
     if (t) {
-      const yy = y + L.rowH / 2;
+      const yy = y + ny;
       txt(c, 'S', P.x + LW - 27, yy, m.solo ? C.acc : '#5d6a73', F(10.5, 800), 'center');
       c.fillStyle = m.mute ? '#3d474e' : C.led;
       c.beginPath();
@@ -497,6 +495,54 @@ export function paint(c, S, L, hits) {
       H_(P.x + LW - 36, y, 17, L.rowH, 'solo', { t: t.id, cur: 'pointer', tip: 'Hear only this' });
       H_(P.x + LW - 19, y, 19, L.rowH, 'mute', { t: t.id, cur: 'pointer', tip: 'On or off' });
       H_(P.x, y, LW - 36, L.rowH, 'pick', { t: t.id, cur: 'pointer' });
+      if (tall) {
+        const list = [
+          ...(t.id === 'vocals' ? [['key', 'Pitch']] : []),
+          ['vol', 'Volume', (m.vol + 36) / 42, -36, 6],
+          ['rev', 'Reverb', m.rev / 0.8, 0, 0.8],
+          ['dly', 'Echo', m.dly / 0.8, 0, 0.8],
+        ].slice(0, Math.floor((L.rowH - 26) / 20));
+        list.forEach(([k, l, v, lo, hi], j) => {
+          const Y = y + 38 + j * 20,
+            X = P.x + 56,
+            w = LW - 68;
+          txt(c, l, P.x + 11, Y, C.dim, F(10));
+          if (k === 'key') {
+            txt(c, sg(p.key), X + w / 2, Y, C.acc, MONO(12), 'center');
+            for (const [d, s, bx, tip] of [
+              [-1, '−', X, 'Lower'],
+              [1, '+', X + w - 24, 'Higher'],
+            ]) {
+              c.fillStyle = '#4a565e';
+              rr(c, bx, Y - 8.5, 24, 17, 4);
+              c.fill();
+              txt(c, s, bx + 12, Y, C.text, F(13, 700), 'center');
+              H_(bx - 2, Y - 10, 28, 20, 'nudge', { p: 'key', d, cur: 'pointer', tip });
+            }
+            return;
+          }
+          v = Math.max(0, Math.min(1, v));
+          c.fillStyle = '#11161a';
+          rr(c, X, Y - 2, w, 4, 2);
+          c.fill();
+          c.fillStyle = v ? C.acc : '#5d6a73';
+          rr(c, X, Y - 2, w * v, 4, 2);
+          c.fill();
+          c.beginPath();
+          c.arc(X + w * v, Y, 5, 0, 7);
+          c.fill();
+          H_(X - 7, Y - 10, w + 14, 20, 'slide', {
+            t: t.id,
+            p: k,
+            x0: X,
+            w0: w,
+            lo,
+            hi,
+            cur: 'ew-resize',
+            tip: k === 'vol' ? 'Louder or quieter' : 'All the way left is off',
+          });
+        });
+      }
     }
   }
   c.fillStyle = C.head;

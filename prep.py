@@ -248,4 +248,8 @@ json.dump(
 )
 for f in ["src"] + STEMS:
     os.remove(f"{out}/{f}.wav")
+say("Taking the echo out of the voice")
+subprocess.run(
+    ["uv", "run", "-q", os.path.join(os.path.dirname(os.path.abspath(__file__)), "dry.py"), out]
+)  # if this fails the voice just keeps its echo
 say("Done")

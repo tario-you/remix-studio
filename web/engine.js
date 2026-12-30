@@ -3,6 +3,7 @@ export const SR = 44100,
   FPS = 30;
 export const TRACKS = [
   ['vocals', 'Vocals', 'audio', '#e0705f'],
+  ['air', 'Echo in the song', 'audio', '#b98a80'], // the reverb and echo recorded with the voice, split off so it can be off
   ['harmony', 'Harmony', 'audio', '#f0a08e'],
   ['ghost', 'Reverse', 'audio', '#c78bd0'],
   ['chops', 'Vocal chops', 'notes', '#ea86b6'],
@@ -220,6 +221,7 @@ export class Assets {
   }
   async ensure(p) {
     this.use(p);
+    await this.make?.(p); // renders this tempo and pitch if it is new
     await this.kitFiles(p);
     const need = [],
       want = p.clips
@@ -235,8 +237,6 @@ export class Assets {
     }
     await Promise.all(
       need.map(async (n) => {
-        for (let i = 0; n.stem === 'harmony' && i < 240 && !(await fetch(`${this.base}/${this.v}/harmony.ok`)).ok; i++)
-          await new Promise((r) => setTimeout(r, 500)); // made last, so the rest can play first
         const f0 = Math.round(n.a * SR),
           f1 = Math.round(n.b * SR);
         const r = await fetch(`${this.base}/${this.v}/${n.stem}.pcm`, { headers: { Range: `bytes=${f0 * 4}-${f1 * 4 - 1}` } });
@@ -331,7 +331,7 @@ export class Graph {
       const p = new StereoPannerNode(ctx, { pan: i ? 0.55 : -0.55 });
       d.connect(p);
       p.connect(this.bus);
-      const w = G(0.35);
+      const w = G(0.05);
       p.connect(w).connect(this.revIn);
     });
     this.sweep = F('lowpass', 20000, { Q: 0.7 });
@@ -464,11 +464,11 @@ export class Graph {
       if (!b) return;
       const n = new AudioBufferSourceNode(c, { buffer: b, playbackRate: 2 ** ((w - q[0] - q[1] / 100) / 12) }),
         held = kit === 'strings',
-        one = tr === 'line'; // eases in and hands over to the next note, like one bow
+        one = tr === 'line'; // one bow: hands straight over to the next note
       if (held) Object.assign(n, { loop: true, loopStart: q[2], loopEnd: q[3] });
       g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(v, t + (one ? 0.18 : held ? 0.09 : 0.003));
-      if (held) g.gain.setTargetAtTime(0, t + d - 0.02, one ? 0.07 : 0.11);
+      g.gain.linearRampToValueAtTime(v, t + (one ? 0.05 : held ? 0.09 : 0.003));
+      if (held) g.gain.setTargetAtTime(0, t + d - 0.02, one ? 0.04 : 0.11);
       n.connect(g).connect(out);
       this._keep(n, g);
       n.start(t, held ? 0.12 : 0);

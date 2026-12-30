@@ -80,21 +80,32 @@ const mark = () => {
   if (undo.length > 80) undo.shift();
   redo = [];
 };
-const stretched = async () => {
-  // stems in this tempo, key and voice; made once, then kept
-  const p = S.p,
-    v = variant(p);
-  if (player.A.v === v && player.A.regions.length) return true;
+// which 12 s pieces of which stems this project plays, in its tempo, key and voice
+const wants = (p) => {
   const sb = 240 / S.song.bpm,
-    use = p.clips
-      .filter((c) => T[c.tr].kind === 'audio')
-      .map(
-        (c) =>
-          `${T[c.tr].stem}:${Math.max(0, S.song.t0 + c.src * sb).toFixed(1)}:${(S.song.t0 + (c.src + c.len) * sb).toFixed(1)}`,
-      );
-  if (S.song.chop) use.push(`vocals:${S.song.chop.a}:${S.song.chop.a + S.song.chop.d}`);
-  const [b, k, o] = v.split('_'),
-    r = await fetch(`/api/songs/${id}/stretch?bpm=${b}&key=${k}&voice=${o}&use=${use.join(',')}`, { method: 'POST' }),
+    on = new Set(['vocals']),
+    use = new Set(),
+    span = (stem, a, b) => {
+      on.add(stem);
+      for (let i = Math.max(0, Math.floor((a - 3) / 12)); i * 12 < Math.min(S.song.dur, b + 3); i++)
+        use.add(`${stem}:${i * 12}:${i * 12 + 12}`);
+    };
+  for (const c of p.clips)
+    if (T[c.tr].kind === 'audio' && !p.tracks[c.tr].hide)
+      span(T[c.tr].stem, S.song.t0 + c.src * sb, S.song.t0 + (c.src + c.len) * sb);
+  if (S.song.chop && !p.tracks.chops.hide) span('vocals', S.song.chop.a, S.song.chop.a + S.song.chop.d);
+  return `use=${[...use].sort()}&now=${[...on].sort()}`;
+};
+const asked = new Set();
+const ready = (p) => asked.has(`${id} ${variant(p)} ${wants(p)}`);
+const stretched = async (p) => {
+  // made once, then kept
+  const v = variant(p),
+    w = wants(p),
+    k = `${id} ${v} ${w}`;
+  if (asked.has(k)) return;
+  const [b, key, o] = v.split('_'),
+    r = await fetch(`/api/songs/${id}/stretch?bpm=${b}&key=${key}&voice=${o}&${w}`, { method: 'POST' }),
     rd = r.body.pipeThrough(new TextDecoderStream()).getReader();
   let all = '';
   for (;;) {
@@ -103,42 +114,57 @@ const stretched = async () => {
     all += value;
     const m = all.match(/Stretching \d+%/g);
     if (m && variant(S.p) === v) {
-      S.busy = m.at(-1);
+      S.busy = m.at(-1).replace('Stretching', 'Changing');
       dirty = true;
     }
   }
-  S.busy = null;
+  if (variant(S.p) === v) S.busy = null;
   dirty = true;
-  if (variant(S.p) !== v) return false;
-  if (!/Ready/.test(all)) throw new Error('The new tempo or key did not render');
-  return true;
+  if (!/Ready\n$/.test(all)) {
+    if (variant(S.p) !== v || (p === S.p && wants(p) !== w)) return; // changed again meanwhile
+    throw new Error('That change did not render');
+  }
+  asked.add(k);
+  if (player.A.v === v) ((player.A.regions = []), player.A.rev.clear()); // what was read before may have gaps where the new parts are
 };
-const retune = async () => {
-  const on = player.playing,
-    at = player.bar();
-  if (on) player.stop();
+let resume = null, // the bar to carry on from once the new pitch or speed is ready
+  tuneT;
+const retune = () => {
+  if (player.playing) {
+    resume = player.bar();
+    player.stop();
+  }
   S.playing = false;
+  S.tuning = true;
+  S.busy = 'Changing';
   dirty = true;
   save();
-  try {
-    if (await stretched()) {
+  clearTimeout(tuneT);
+  tuneT = setTimeout(async () => {
+    try {
+      const v = variant(S.p);
       await player.A.ensure(S.p);
+      if (variant(S.p) !== v || !ready(S.p)) return; // changed again meanwhile: that one finishes the job
+      S.busy = null;
       player.p = S.p;
-      if (on) {
-        player.pos = at;
+      S.tuning = false;
+      if (resume != null) {
+        player.pos = resume;
+        resume = null;
         await play();
       }
+    } catch (e) {
+      S.tuning = false;
+      S.busy = null;
+      say(e.message);
     }
-  } catch (e) {
-    S.busy = null;
-    say(e.message);
-  }
+  }, 350); // several quick clicks make one change
 };
 const touched = (hard = true) => {
   if (S.demo) hush();
   dirty = true;
   save();
-  if (player.A.v !== variant(S.p)) {
+  if (S.tuning || player.A.v !== variant(S.p) || !ready(S.p)) {
     retune();
     return;
   }
@@ -188,18 +214,18 @@ async function open(song) {
   const have = await fetch(`${b}/remix.json`);
   S.p = have.ok ? await have.json() : null;
   if (S.p?.v !== 2) S.p = fresh('one');
-  if (!S.p.tracks.hold) {
+  const n = fresh('one'),
+    add = TRACKS.map((t) => t.id).filter((k) => !S.p.tracks[k]);
+  if (add.length) {
     // saved before these sounds existed: add them, switched off
-    const n = fresh('one');
-    for (const k of ['hold', 'strings', 'zither']) S.p.tracks[k] = { ...n.tracks[k], hide: true, mute: true };
-    S.p.clips.push(...n.clips.filter((c) => ['hold', 'strings', 'zither'].includes(c.tr)).map((c) => ({ ...c, id: `n${c.id}` })));
+    for (const k of add) S.p.tracks[k] = { ...n.tracks[k], hide: true, mute: true };
+    S.p.clips.push(...n.clips.filter((c) => add.includes(c.tr)).map((c) => ({ ...c, id: `n${c.id}` })));
     S.p.pats = { ...n.pats, ...S.p.pats };
   }
-  if (!S.p.tracks.line) {
-    const n = fresh('one');
-    S.p.tracks.line = { ...n.tracks.line, hide: true, mute: true };
-    S.p.clips.push(...n.clips.filter((c) => c.tr === 'line'));
-    S.p.pats = { ...n.pats, ...S.p.pats };
+  if (S.p.master.room !== 1 || S.p.master.echo !== 1) {
+    // saved when one knob scaled every track's effect: keep the sound, let each slider stand for itself
+    for (const t of Object.values(S.p.tracks)) ((t.rev *= S.p.master.room), (t.dly *= S.p.master.echo));
+    Object.assign(S.p.master, { room: 1, echo: 1 });
   }
   if (S.p.loop.b - S.p.loop.a < 1) S.p.loop = { on: false, a: 1, b: 9 };
   undo = [];
@@ -221,16 +247,19 @@ async function open(song) {
     dirty = true;
   };
   list();
-  S.ready = stretched()
-    .then((ok) => ok && A.ensure(S.p))
-    .catch((e) => {
-      S.busy = null;
-      say(e.message);
-    });
+  A.make = stretched;
+  S.ready = A.ensure(S.p).catch((e) => {
+    S.busy = null;
+    say(e.message);
+  });
   dirty = true;
 }
 async function play() {
   if (S.demo) return hush();
+  if (S.tuning) {
+    resume = resume == null ? player.pos : null; // starts, or doesn't, when the new pitch is ready
+    return;
+  }
   if (!S.playing) await S.ready;
   if (S.playing) player.stop();
   else {
@@ -547,7 +576,7 @@ function list() {
   const sound = (a) => {
     const plays = a.hear.map(([l, fn], i) => btn(`${a.name}:${i}`, l, a.name, example(a, fn)));
     if (a.amount) {
-      const o = a.amount.at === 'master' ? p.master : p,
+      const o = a.amount.at === 'master' ? p.master : a.amount.at === 'vocals' ? p.tracks.vocals : p,
         s = el('input');
       Object.assign(s, { type: 'range', min: a.amount.min ?? 0, max: a.amount.max, step: a.amount.step || 0.01 });
       s.value = o[a.amount.id] || 0;
@@ -589,7 +618,100 @@ function list() {
     w.append(i);
     return line(a.name, a.name, a.why, plays, w);
   };
+  // the few things worth reaching for first
+  const row = (name, why, ...ctl) => {
+      const r = el('div', 'r adj'),
+        t = el('div', 't');
+      t.append(el('b', '', name), el('p', '', why));
+      r.append(t, ...ctl);
+      return r;
+    },
+    stepper = (key, down, up, shown) => {
+      const w = el('div', 'st'),
+        b = (l, d) => {
+          const e = el('button', '', l);
+          e.dataset.k = `${key}${d}`;
+          e.onclick = () => nudge(key, d);
+          return e;
+        };
+      w.append(b(down, -1), el('output', '', shown), b(up, 1));
+      return w;
+    },
+    slider = (name, o, key, lo, hi) => {
+      const w = el('label', 'amt'),
+        s = el('input'),
+        v = el('output'),
+        off = el('button', '', 'Off'),
+        show = () => {
+          v.textContent = lo < 0 ? `${o[key] > 0 ? '+' : ''}${Math.round(o[key])} dB` : `${Math.round((o[key] / hi) * 100)}%`;
+          off.className = o[key] < 0.005 ? 'on' : '';
+        };
+      Object.assign(s, { type: 'range', min: lo, max: hi, step: 0.01 });
+      s.value = o[key];
+      s.setAttribute('aria-label', name);
+      s.onpointerdown = mark;
+      s.oninput = () => {
+        o[key] = +s.value;
+        show();
+        touched(false);
+      };
+      off.dataset.k = `${name}off`;
+      off.setAttribute('aria-label', `${name} off`);
+      off.onclick = () => {
+        mark();
+        o[key] = 0;
+        s.value = 0;
+        show();
+        touched(false);
+      };
+      show();
+      w.append(s, v, ...(lo < 0 ? [] : [off]));
+      return w;
+    },
+    V = p.tracks.vocals,
+    k = p.key,
+    air = S.song.stems.includes('air') && p.tracks.air,
+    adjust = [
+      el('h2', '', 'Adjust'),
+      row(
+        'Pitch',
+        'The voice and the notes together.',
+        stepper('key', 'Lower', 'Higher', k ? `${k > 0 ? '+' : '−'}${Math.abs(k)}` : 'Original'),
+      ),
+      row(
+        'Tone',
+        'Same notes, deeper or lighter voice.',
+        stepper('voice', 'Deeper', 'Lighter', p.voice ? `${p.voice > 0 ? '+' : '−'}${Math.abs(p.voice)}` : 'Original'),
+      ),
+      row(
+        'Speed',
+        'Compared with the real song.',
+        stepper('bpm', 'Slower', 'Faster', `${Math.round((p.bpm / S.song.bpm) * 100)}%`),
+      ),
+    ];
+  if (air) {
+    const w = el('label', 'sw'),
+      i = el('input');
+    Object.assign(i, { type: 'checkbox', checked: !air.hide && !air.mute });
+    i.setAttribute('role', 'switch');
+    i.setAttribute('aria-label', 'Echo in the song');
+    i.onchange = () => {
+      mark();
+      Object.assign(air, { hide: !i.checked, mute: !i.checked });
+      touched();
+      resized();
+    };
+    w.append(i);
+    adjust.push(row('Echo in the song', 'The dreamy echo recorded with the voice.', w));
+  }
+  adjust.push(
+    row('Reverb', 'Adds space. Dreamy.', slider('Reverb', V, 'rev', 0, 0.8)),
+    row('Echo', 'Words repeat and fade.', slider('Echo', V, 'dly', 0, 0.8)),
+    row('Voice volume', '', slider('Voice volume', V, 'vol', -36, 6)),
+  );
+  if (!p.tracks.line.hide) adjust.push(row('Low note volume', '', slider('Low note volume', p.tracks.line, 'vol', -36, 6)));
   n.replaceChildren(
+    ...adjust,
     el('h2', '', 'Pick the feel'),
     ...FEELS.map((f) => {
       const u = el('button', p.feel === f.id ? 'use on' : 'use', p.feel === f.id ? 'In use' : 'Use this');
@@ -688,8 +810,29 @@ const mutate = (fn, hard = true) => {
   fn();
   touched(hard);
 };
+const TUNE = { bpm: [40, 160, 3], key: [-8, 10, 1], voice: [-5, 7, 0.5] };
+const nudge = (k, d) => {
+  const [lo, hi, st] = TUNE[k],
+    v = clamp(S.p[k] + d * st, lo, hi);
+  if (v === S.p[k]) return;
+  mark();
+  S.p[k] = v;
+  touched();
+  list();
+};
 let drag;
 const down = {
+  nudge: (h) => nudge(h.p, h.d),
+  slide: (h, e) => {
+    const o = S.p.tracks[h.t],
+      set = (m) => {
+        o[h.p] = h.lo + clamp((m.offsetX - h.x0) / h.w0, 0, 1) * (h.hi - h.lo);
+        touched(false);
+      };
+    mark();
+    set(e);
+    return { move: set, up: list };
+  },
   play,
   stop() {
     player.stop();

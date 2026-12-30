@@ -268,6 +268,7 @@ export function build(song, pk, plan = autoPlan(song)) {
         ...(was ? {} : { fi: 0.015 }),
         ...(joined && nx.kind !== 'outro' && !s.until ? {} : { fo: 0.05 }),
       });
+      if (song.stems.includes('air')) add('air', a + off, z - a, { src: a, ...(was ? {} : { fi: 0.015 }), fo: 0.05 });
       if (s.kind === 'hook' || s.kind === 'last') add('harmony', a + off, z - a, { src: a, fi: 0.015, fo: 0.05 });
       if (!i) from = Math.min(1, a + off);
     }
@@ -373,6 +374,7 @@ export function build(song, pk, plan = autoPlan(song)) {
     loop: { on: false, a: 1, b: 9 },
     tracks: {
       vocals: tr(0, 0.3, 0.06, 0.97, 130),
+      air: tr(0, 0, 0, 1, 130, 0, true),
       harmony: tr(-7, 0.3, 0, 0.9, 200, 0.25, true),
       ghost: tr(-6, 0.6, 0.2, 0.75, 320, 0, true),
       chops: tr(-8, 0.45, 0.4, 0.85, 260, 0, true),
@@ -496,6 +498,7 @@ export function feel(id, song, pk, plans, keep) {
   for (const k in t) show(k, false);
   p.clips = p.clips.filter((c) => c.tr !== 'fx');
   show('vocals', true);
+  if (id === 'real' && song.stems.includes('air')) show('air', true);
   if (id === 'real')
     for (const k of ['piano', 'guitar', 'other', 'bass'])
       (show(k, true), Object.assign(t[k], { vol: 0, pan: 0, rev: 0, dly: 0, lp: 1, hp: 0 }));
@@ -511,8 +514,10 @@ export function feel(id, song, pk, plans, keep) {
     putFx(p, 'impact', true, 5);
   }
   beat(p, id === 'kick');
-  Object.assign(t.vocals, { lp: 1, rev: id === 'real' ? 0.15 : 0.3, dly: 0.3 });
-  Object.assign(p.master, { vol: id === 'real' ? -6 : -4, room: 0.14, echo: 0, wobble: 0, warm: 0 });
+  // every added effect starts off. Sliding a track's reverb or echo up is heard at once.
+  for (const k in t) Object.assign(t[k], { rev: 0, dly: 0 });
+  t.vocals.lp = 1;
+  Object.assign(p.master, { vol: id === 'real' ? -6 : -4, room: 1, echo: 1, wobble: 0, warm: 0 });
   Object.assign(p, { swing: 0, duck: 8, pump: dj ? 0.75 : 0, feel: id });
   p.filter = [
     [0, 1],

@@ -83,7 +83,7 @@ export const SOUNDS = [
   {
     name: 'Reverb',
     why: 'Wet is far away and dreamy. Dry is close and clear.',
-    amount: { at: 'master', id: 'room', max: 1.1 },
+    amount: { at: 'vocals', id: 'rev', max: 0.8 },
     hear: [
       ['Dry', set({ room: 0 })],
       ['Wet', (p) => ((p.master.room = 1.1), (p.tracks.vocals.rev = 0.8), (p.tracks.line.rev = 0.6))],
@@ -92,7 +92,7 @@ export const SOUNDS = [
   {
     name: 'Delay',
     why: 'Words echo and fade.',
-    amount: { at: 'master', id: 'echo', max: 2 },
+    amount: { at: 'vocals', id: 'dly', max: 0.8 },
     hear: [['Play', (p) => ((p.master.echo = 1.7), (p.tracks.vocals.dly = 0.5))]],
   },
   {
