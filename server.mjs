@@ -248,6 +248,7 @@ async function nextSong() {
         `${x.sec || 0}`,
         '--out',
         path.join(src, key),
+        '--near',
         ...(x.url ? ['--url', x.url] : []),
       ];
       let o = '';
@@ -262,18 +263,24 @@ async function nextSong() {
       fs.writeFileSync(card, JSON.stringify(got));
     }
     step('Splitting into layers');
-    // stopped half way through the layers last time: start them again
-    if (!fs.existsSync(path.join(work, 'beats.json'))) fs.rmSync(work, { recursive: true, force: true });
-    await run(
-      'nice',
-      ['-n', '10', 'uv', 'run', '-q', path.join(ROOT, 'prep.py'), path.join(src, got.file), work, x.title],
-      (s) => {
-        const l = s.split('\n').findLast((y) => /^(Reading|Splitting|Finding|Drawing|Taking)/.test(y));
-        if (l) step(l.replace('stems', 'layers'));
-      },
-      { ECHO_LATER: '1' },
-    );
-    fs.renameSync(work, path.join(SONGS, key));
+    // while another machine splits the list, this song goes to its front; if it takes too long, it is done here
+    const whole = () => fs.existsSync(path.join(SONGS, key, 'song.json'));
+    for (let i = 0; i < 300 && !whole() && fs.existsSync(path.join(LIB, 'away')); i++)
+      await new Promise((r) => setTimeout(r, 2000));
+    if (!whole()) {
+      // stopped half way through the layers last time: start them again
+      if (!fs.existsSync(path.join(work, 'beats.json'))) fs.rmSync(work, { recursive: true, force: true });
+      await run(
+        'nice',
+        ['-n', '10', 'uv', 'run', '-q', path.join(ROOT, 'prep.py'), path.join(src, got.file), work, x.title],
+        (s) => {
+          const l = s.split('\n').findLast((y) => /^(Reading|Splitting|Finding|Drawing|Taking)/.test(y));
+          if (l) step(l.replace('stems', 'layers'));
+        },
+        { ECHO_LATER: '1' },
+      );
+      fs.renameSync(work, path.join(SONGS, key));
+    }
   } catch (e) {
     // stopped from outside, as a computer short of memory does: it keeps its place and goes on later
     if ([null, 137, 143].includes(e.code) && (lib.tries[key] = (lib.tries[key] || 0) + 1) < 20) {
