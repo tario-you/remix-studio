@@ -1,4 +1,4 @@
-// Keyboards: the sounds DJ remixes play their riffs on, and the riffs themselves as notes.
+// Keyboards: the sounds Douyin DJ versions play their riffs on, and the riffs themselves as notes.
 // A sound is either recorded notes (files in songs/_keys, on this computer only) or a synth patch from patches.js.
 import { PATCHES } from './patches.js';
 export const SLOTS = ['k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'k7', 'k8']; // timeline tracks a keyboard can sit on
@@ -6,6 +6,7 @@ export const SOUND_KINDS = [
   ['', 'All'],
   ['lead', 'Leads'],
   ['pluck', 'Plucks'],
+  ['chord', 'Chords'],
   ['piano', 'Pianos'],
   ['organ', 'Organs'],
   ['stab', 'Stabs'],
@@ -19,7 +20,8 @@ export const RIFF_KINDS = [
   ['intro', 'Intros'],
   ['fill', 'Fills'],
 ];
-export const lib = { sounds: [...PATCHES], riffs: [], raw: '' };
+const byOrder = (l) => l.sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+export const lib = { sounds: byOrder([...PATCHES]), riffs: [], like: {}, raw: '' };
 export const sound = (id) => lib.sounds.find((s) => s.id === id) || PATCHES[0];
 // true when something new was read
 export async function loadKeys() {
@@ -29,8 +31,9 @@ export async function loadKeys() {
     if (r.ok) raw = await r.text();
     if (raw === lib.raw) return false;
     const d = raw ? JSON.parse(raw) : {};
-    lib.sounds = [...(d.sounds || []), ...PATCHES].sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+    lib.sounds = byOrder([...(d.sounds || []), ...PATCHES]);
     lib.riffs = d.riffs || [];
+    lib.like = d.like || {}; // sound -> songs it turns up in
     lib.raw = raw;
     return true;
   } catch {
@@ -88,7 +91,12 @@ export const PHRASE = {
 export const middle = (s) =>
   s.zones ? s.zones.reduce((a, z) => a + z[1], 0) / s.zones.length : s.mid || (s.kind === 'bass' ? 44 : 72);
 export const phraseOf = (s) => {
-  const l = PHRASE[s.phrase || { pad: 'pad', bass: 'bass', stab: 'chords', piano: 'chords', organ: 'chords' }[s.kind] || 'lead'],
+  const l =
+      PHRASE[
+        s.phrase ||
+          { pad: 'pad', bass: 'bass', chord: 'chords', stab: 'chords', piano: 'chords', organ: 'chords' }[s.kind] ||
+          'lead'
+      ],
     up = 12 * Math.round((middle(s) - l.reduce((a, n) => a + n[2], 0) / l.length) / 12);
   return { id: s.id, name: s.name, sound: s.id, bpm: 128, home: 0, bars: 2, notes: l.map(([t, d, m, v]) => [t, d, m + up, v]) };
 };

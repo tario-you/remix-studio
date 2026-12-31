@@ -172,6 +172,7 @@ export function keyPanel({ S, mk, sides, mutate, player, grow, size, say, silent
     if (x.url) a.href = x.url;
     why.append(a, ` · ${kind === 'riff' ? `${x.bars} bars, ${Math.round(x.bpm)} BPM` : x.how}`);
     t.append(mk('b', '', x.name), why);
+    if (x.of) t.append(mk('p', 'of', [`${x.of} of 58 songs`, ...(lib.like[x.id] || []).slice(0, 2)].join(' · ')));
     if (kind === 'sound') t.onclick = (e) => e.target !== a && (choose(x), top(), rows());
     u.setAttribute('aria-label', `Add ${x.name} at the playhead`);
     u.onclick = () => put(kind, x, bar());
@@ -217,7 +218,8 @@ export function keyPanel({ S, mk, sides, mutate, player, grow, size, say, silent
       l = all.filter(
         (x) =>
           (!K.kind[K.tab] || x.kind === K.kind[K.tab]) &&
-          (!q || `${x.name} ${x.zh || ''} ${x.from || ''} ${x.kind}`.toLowerCase().includes(q)),
+          (!q ||
+            `${x.name} ${x.zh || ''} ${x.from || ''} ${x.kind} ${(lib.like[x.id] || []).join(' ')}`.toLowerCase().includes(q)),
       ),
       focus = document.activeElement?.getAttribute?.('aria-label');
     w.replaceChildren(

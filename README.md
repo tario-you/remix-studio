@@ -48,7 +48,7 @@ Then you change what you want and press **Export MP4**. The video is the studio 
 | Drag a sung note up or down | Change what the singer sings there. Right-click silences it |
 | Scroll over the piano roll | Move around. With Cmd or Ctrl, zoom |
 | **DJ clips** | Movie lines, spoken lines, anime voices and hooks. Play one, search the words in English or Chinese, then press Add or drag it onto the timeline |
-| **Keyboards** | Leads, plucks, pianos, bells, stabs and basses from DJ remixes, plus the riffs played on them. Try a sound with the mouse or the computer keys (A to P, Z and X change octave), then press Add or drag it onto the timeline and edit its notes |
+| **Keyboards** | The soft leads, plucks and chords of Douyin DJ versions, plus the riffs played on them. Try a sound with the mouse or the computer keys (A to P, Z and X change octave), then press Add or drag it onto the timeline and edit its notes |
 | **TikTok beats** | The soft beats of DJ love songs: kick, clap, hats, bouncy bass, risers and a high voice chop. Play one over your song, press Add or drag it onto the timeline, then click its steps in the channel rack or its notes in the piano roll |
 | **Pump**, with a beat on the timeline | How far the music dips under each kick |
 | Drag a clip, or its edge | Move it, or make it longer or shorter |
@@ -91,7 +91,7 @@ New clips show up on an open page within 15 seconds.
 
 Each sound or riff goes on the timeline as notes, on a track of its own, moved to your song's key and speed. Up to eight keyboard tracks. Select one and press **Swap** on another sound to change what plays it.
 
-The synth patches in `web/patches.js` come with this repo. Each one copies a sound DJs use and links to it. Recorded sounds and riffs from songs belong to other people, so you add your own and they stay on your computer: put the notes in `songs/_keys/` as `<file>.flac` and list everything in `songs/_keys/keys.json`:
+The synth patches in `web/patches.js` come with this repo. Each one copies a sound measured inside a Douyin DJ version and links to the second it plays. The count on each row is how many of 58 Douyin DJ songs have a sound within 3.5 dB of it, comparing overtones every 20 ms. Recorded sounds and riffs from songs belong to other people, so you add your own and they stay on your computer: put the notes in `songs/_keys/` as `<file>.flac` and list everything in `songs/_keys/keys.json`:
 
 ```json
 {
@@ -125,9 +125,10 @@ The synth patches in `web/patches.js` come with this repo. Each one copies a sou
 }
 ```
 
-- A sound's `kind` is `lead`, `pluck`, `piano`, `organ`, `stab`, `bell`, `pad` or `bass`. A riff's is `drop`, `intro` or `fill`.
+- A sound's `kind` is `lead`, `pluck`, `chord`, `piano`, `organ`, `stab`, `bell`, `pad` or `bass`. A riff's is `drop`, `intro` or `fill`.
 - `zones` are the recorded notes: file, MIDI note, cents off, and where a held note loops, in seconds. Leave the loop out for a sound that dies away.
 - `amp` is attack, decay, sustain and release.
+- A sound can also be a synth patch: `osc` and `filter` as in `web/patches.js`, instead of `zones`.
 - `home` is the riff's major key, 0 for C up to 11 for B. For a minor key, use the major key with the same notes.
 - `notes` are start and length in bars, MIDI note and loudness from 0 to 1.
 
