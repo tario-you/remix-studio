@@ -10,6 +10,12 @@ import numpy as np
 
 S = os.path.join(os.path.dirname(os.path.abspath(__file__)), "songs/")
 O = S + "_library/orig/"
+KINDS = {
+    "voice": "Voice",
+    "lead-voice": "Lead voice",
+    "instrumental": "Instrumental",
+    "instrumental-with-backing-voices": "Instrumental with backing voices",
+}
 
 
 def read(f, d=None):
@@ -44,20 +50,18 @@ def song(k, unit=None):
         shutil.rmtree(d, ignore_errors=True)
         for s in c.get("stems", []):
             f = f"{O}{unit or k}/{s['file']}"
-            if not s.get("real") or c.get("voice") != "subtract" or not os.path.exists(f):
+            if not s.get("real") or s["kind"] not in KINDS or not os.path.exists(f):
                 continue
-            voice = s["kind"] == "voice"
-            if not voice and s["kind"] != "instrumental":
-                continue
+            voice = "voice" in s["kind"].split("-")
             os.makedirs(d, exist_ok=True)
             subprocess.run(["cp", "-c", f, d] if sys.platform == "darwin" else ["cp", f, d], check=True)
             p, sec = shape(f)
-            why = "The song minus its instrumental" if voice else " · ".join(x for x in (s.get("site"), s.get("by")) if x)
-            out["real"].append(dict(file=f"real/{s['file']}", name="Voice" if voice else "Instrumental", voice=voice, why=why, sec=sec, peaks=p))
+            why = "The song minus its instrumental" if voice and s["file"] == "voice.flac" else " · ".join(x for x in (s.get("site"), s.get("by")) if x)
+            out["real"].append(dict(file=f"real/{s['file']}", name=KINDS[s["kind"]], voice=voice, why=why, sec=sec, peaks=p))
         out["real"].sort(key=lambda r: not r["voice"])
         if apart:
             out["from_"] = "Split from the song itself." + (" Its real voice and instrumental are here too." if out["real"] else "")
-        elif out["real"]:
+        elif c.get("voice") == "subtract" and any(r["voice"] for r in out["real"]):
             out["from_"] = f"{by}. The voice is the real recording."
     elif "DJ version" in (src.get("near") or ""):
         out["from_"] = "Split from a DJ mix. Its original has not been found yet."
