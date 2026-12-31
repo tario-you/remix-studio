@@ -812,7 +812,8 @@ def find(heard, marks, title, artist, sec, told=()):
             s += 1.5
         if re.search(r"20[12]\d|demo|片段|试听|remaster", low(c["title"])) or c["sec"] < 60:  # a later year's cut, a sketch, a piece
             s -= 2.5
-        s -= 0.6 * bool(re.search(r"[(（]", c["title"]))  # 晚安 before 晚安 (%歌手)
+        if re.search(r"[(（]", c["title"]) and any(flat(k["title"]) == core(c["title"]) and same_who(k["artist"], c["artist"]) for k in kin):  # 晚安 before 晚安 (%歌手)
+            s -= 2
         if any(w in wrote for w in who(c["artist"])):  # sung by who wrote it
             s += 2
         if c.get("day") and days and c["day"] == days[0]:
