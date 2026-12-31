@@ -1,6 +1,6 @@
 """python3 hear.py on a computer with an Nvidia card (pip install qwen-asr): every voice in in/KEY.flac -> out/KEY.json, what is
 sung and when, character by character. lyrics.py turns that into the published lyrics."""
-import glob, json, os, sys, time, subprocess, numpy as np, torch
+import glob, json, os, time, subprocess, numpy as np, torch
 from qwen_asr import Qwen3ASRModel
 R = 16000; os.makedirs("out", exist_ok=True); g = dict(dtype=torch.bfloat16, device_map="cuda:0")
 M = Qwen3ASRModel.from_pretrained("Qwen/Qwen3-ASR-1.7B", **g, max_inference_batch_size=24, max_new_tokens=320, forced_aligner="Qwen/Qwen3-ForcedAligner-0.6B", forced_aligner_kwargs=g)
