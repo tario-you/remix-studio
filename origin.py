@@ -31,7 +31,6 @@ for k in ("title", "artist", "file", "voice", "library"):
 ap.add_argument("--sec", type=float, default=0)
 ap.add_argument("--only", nargs="*", default=[])
 ap.add_argument("--heard", default=os.environ.get("REMIX_HEARD", ""))  # a node module with neteaseName(pcm), if there is one
-ap.add_argument("--silent", action="store_true")  # only the songs with no audio: these need no listening
 ap.add_argument("--again", action="store_true")  # look again at songs already named
 a = ap.parse_args()
 note = lambda *x: print(*x, file=sys.stderr, flush=True)
@@ -114,14 +113,21 @@ db = None  # answers kept, so a second look costs the sites nothing
 dbl = threading.Lock()
 
 
+class Unsure(Exception):
+    """An answer to use now and not to keep: some of what it asked went unanswered."""
+
+
 def kept(key, make):
-    if db:
+    if db and not key.endswith(":"):
         with dbl:
             r = db.execute("select v from kept where k=?", (key,)).fetchone()
         if r:
             return json.loads(r[0])
-    v = make()
-    if db and v is not None:
+    try:
+        v = make()
+    except Unsure as e:
+        return e.args[0]
+    if db and v is not None and not key.endswith(":"):
         with dbl:
             db.execute("insert or replace into kept values(?,?)", (key, json.dumps(v, ensure_ascii=False)))
             db.commit()
@@ -306,6 +312,8 @@ def kugou_hears(x8):
     p["signature"] = hashlib.md5(salt + "".join(f"{k}={p[k]}" for k in sorted(p)).encode() + pcm + salt).hexdigest()
     head = {"content-type": "application/octet-stream", "User-Agent": "KuGou/11490 (Android)", "dfid": "-", "mid": "undefined", "clienttime": str(p["clienttime"]), "kg-rc": "1", "kg-thash": "5d816a0", "kg-rec": "1", "kg-rf": "B9EDA08A64250DEFFBCADDEE00F8F25F"}
     r = ask("kugou-sound", "https://gateway.kugou.com/fingerprint.service/v1/music_trackid_mulit?" + urlencode(p), pcm, **head)
+    if r is None:
+        return "no answer"
     d = ((r or {}).get("data") or [None])[0] if isinstance((r or {}).get("data"), list) else None
     return dict(at="kugou", title=d["songname"], artist=d.get("singername") or "") if d and d.get("songname") else None
 
@@ -372,7 +380,7 @@ def shazam_hears(clips):
             try:
                 out.append(asyncio.run(one(x)))
             except Exception as e:
-                rest["shazam"] = time.time() + 600
+                rest["shazam"] = time.time() + 3600
                 note("shazam does not answer:", type(e).__name__)
             turn["shazam"] = time.time()
     return out
@@ -390,7 +398,7 @@ def listen(path, key=""):
         starts = [n * (i + 0.5) / 8 for i in range(8)] if n > 40 else [max(0, n * (i + 0.5) / 4 - 2) for i in range(4)]
         clips = [x8[int(s * 8000) :][:32000] for s in starts]
         k, m = [many.submit(kugou_hears, c) for c in clips], [many.submit(netease_hears, c) for c in clips[::2]]
-        tally(got := {}, [j.result() for j in k], len(clips))
+        tally(got := {}, k := [j.result() for j in k], len(clips))
         tally(got, [j.result() for j in m], len(clips[::2]))
         most = lambda: max((g["n"] for g in got.values()), default=0)
         if most() < 2:  # not in the Chinese catalogs
@@ -401,14 +409,17 @@ def listen(path, key=""):
             back = [("pitch", r, resample(c, r)) for r in (0.95, 0.9, 0.85, 0.8) for c in clips[1:7:2]] + [("speed", r, stretch(c, 8000, r)) for r in (0.95, 0.9, 0.85, 0.8) for c in clips[1:7:2]]
             for how in {(m, r) for m, r, _ in back}:
                 tally(got, [j.result() for j in [many.submit(kugou_hears, c[:32000]) for m, r, c in back if (m, r) == how]], 3, f"slowed to {how[1]}" + (" with its pitch" if how[0] == "pitch" else ""))
-        return sorted(got.values(), key=lambda g: -g["n"])
+        got = sorted(got.values(), key=lambda g: -g["n"])
+        if k.count("no answer") > 2:
+            raise Unsure(got)
+        return got
 
-    return kept(f"heard:{key}", make) if key else make()
+    return kept(f"heard:{key}", make)
 
 
 def tally(got, named, of, back=""):
     for r in named:
-        if r:
+        if isinstance(r, dict):
             g = got.setdefault((r["at"], flat(r["title"]), flat(r["artist"]), back), dict(r, n=0, of=of, back=back))
             g["n"] += 1
 
@@ -658,8 +669,6 @@ def library(root):
 
     edited = lambda s: bool(re.search(EDITED, low(s["title"] + " " + s["artist"])))
     todo = [songs[k] for k in a.only] if a.only else sorted(songs.values(), key=lambda s: (not edited(s), not paths(s["key"])[1], not paths(s["key"])[0]))
-    if a.silent:
-        todo = [s for s in todo if not paths(s["key"])[0]]
     todo = [s for s in todo if a.again or a.only or s["key"] not in done]
 
     def one(s):
@@ -680,8 +689,10 @@ def library(root):
             os.replace(out + ".new", out)
             note(f"{len(now)}/{len(songs)} {time.time() - t:.0f}s {s['title']} | {s['artist']!r} -> {r.get('title') or r.get('error')} | {r.get('artist', '')} {r.get('ways', '-')} ways {r.get('sure', '')}")
 
-    with ThreadPoolExecutor(6) as ex:
-        list(ex.map(one, todo))
+    # songs with no audio only need looking up, so they go beside the ones that are listened to
+    with ThreadPoolExecutor(5) as ex, ThreadPoolExecutor(3) as ex2:
+        for s in todo:
+            (ex if paths(s["key"])[0] else ex2).submit(one, s)
     now = json.load(open(out))
     n = Counter(r["ways"] for r in now.values())
     print(json.dumps({"songs": len(now), "two ways or more": n[2] + n[3], "one": n[1], "none": n[0], "file": out}))
