@@ -8,10 +8,12 @@ Every song's lyrics, line by line, with the second each line is sung: songs/KEY/
 filled: what a speech model heard in each voice, character by character. A speech model mishears singing, so what it heard is
 only used to find the published lyric and the times. The sheet is picked by what is sung, not by the song's name, so a medley
 gets the sheets of all its songs. A DJ repeats, cuts and slows lines: each line of a sheet is looked for everywhere in the song.
-What no sheet has stays as it was heard, and is marked (h).
+What no sheet has stays as it was heard, and is marked (h). Where nobody sings clearly a model makes words up, other ones each time, so
+songs/_library/again.json has what was heard when those places were listened to again, {KEY: [[from, to, [text ...]]]}, and what
+was not heard again is left out.
 --ask then looks for the sheets that are still missing on NetEase and lrclib, by the song's name and by the words heard, and
 does it again; --find only looks. --jobs=N shares the work among N processors."""
-import bisect, collections, html, json, multiprocessing, os, re, sqlite3, subprocess, sys, time, urllib.parse, urllib.request
+import bisect, collections, difflib, functools, html, json, multiprocessing, os, re, sqlite3, subprocess, sys, time, urllib.parse, urllib.request
 import numpy as np, zhconv
 from pypinyin import lazy_pinyin
 
@@ -246,6 +248,19 @@ def as_heard(w, at, part, runs):
     return out
 
 
+@functools.cache
+def again():
+    return read(L + "again.json", {})
+
+
+def twice(key, a, b, t):
+    """Whether a line written by ear was heard again; where nobody listened again it stays."""
+    flat = lambda t: " ".join(sound(w)[1] for w in words(t))
+    s, H = flat(t), [flat(x) for p, q, l in again().get(key, []) if min(b, q) - max(a, p) > 0.5 * (b - a) for x in l]
+    in_it = lambda h: sum(m.size for m in difflib.SequenceMatcher(None, s, h, autojunk=False).get_matching_blocks() if m.size > 2) / len(s)
+    return not H or any(s in h if len(s) < 8 else in_it(h) >= 0.6 for h in H)
+
+
 def song(key, heard, sheets, index):
     w = [(x[0], x[1], re.sub(r"[^\w']", "", x[2]), n) for n, p in enumerate(heard) for x in p["chars"]]
     w = [(a, b, t, n) for a, b, z, n in w for t in (re.findall(rf"[{HAN}\u3040-\u30ff\uac00-\ud7af]|[^{HAN}\u3040-\u30ff\uac00-\ud7af]+", z))]
@@ -316,7 +331,8 @@ def song(key, heard, sheets, index):
         if len(said[i]) < 4 and any(j != i and all(f" {x} " in whole[j] for x in said[i]) for j in used):
             used.remove(i)
     edge = np.flatnonzero(np.diff(np.concatenate([[0], free.astype(int), [0]])))
-    out += [(float(at[a, 0]), float(at[b - 1, 1]), t, 1) for a, b, t in as_heard([x[2] for x in w], at, part, list(zip(edge[::2], edge[1::2])))]
+    ear = [(float(at[a, 0]), float(at[b - 1, 1]), t, 1) for a, b, t in as_heard([x[2] for x in w], at, part, list(zip(edge[::2], edge[1::2])))]
+    out += [x for x in ear if twice(key, *x[:3])]
     lines = []
     for a, b, t, h in sorted(out):
         s, p = simple(t), " ".join(sound(x)[0] for x in words(t))
