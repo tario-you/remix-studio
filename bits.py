@@ -1,18 +1,22 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["numpy"]
+# dependencies = ["numpy", "pypinyin", "zhconv"]
 # ///
 """bits.py [KEY ...] [--song=TITLE] [--tmp=DIR]  -> which exact pieces of each original a DJ took, for every song inside the mix KEY.
 Lays the mix's voice over the original's at every speed and pitch, and follows the mix moment by moment at the likeliest ones:
 which second of the original is heard now, with a price on every jump, so a loop comes out as the same piece again and again. The
 speed whose path holds best wins. What is found waits in DIR; the same with --put puts it in songs/_library/orig/KEY/songs.json
 as "bits": [{from, to (seconds of the original), speed, pitch (the mix against the original), at: [[a, b] ...] (seconds of the
-mix), part, t (what is sung), sure}], which real.py passes on to the page.
+mix), part, t (what is sung, from --words), sure}], which real.py passes on to the page.
 --gaps afterwards: names come from voices, so a song that plays on without its singer is missing there. Every stretch of the mix
 that no song is marked in is laid over each song of the mix at the speed and pitch its pieces were found at; where the recording
-holds as it does in its known part, "at" grows to it."""
+holds as it does in its known part, "at" grows to it.
+--words=HEARD last: a piece says what its own song sings there, never what the mix sings meanwhile. HEARD is a json of
+{"KEY|song|piece": [what each speech model heard in the original at that piece]}. The lines of the published lyric
+that sound like it are its words; a sheet that does not (some are nonsense, or another version's) is left, and the piece says what
+was heard, marked "h", where two of them heard the same, else nothing."""
 
-import json, os, subprocess, sys
+import collections, difflib, json, os, re, subprocess, sys
 import numpy as np
 
 S = os.path.join(os.path.dirname(os.path.abspath(__file__)), "songs/")
@@ -20,6 +24,7 @@ O = S + "_library/orig/"
 SR, HOP, WIN, PER, BINS = 16000, 320, 2048, 24, 120  # a row every 20 ms, 24 bins an octave, five octaves up from 110 Hz
 FPS = SR / HOP
 HOLDS = {"voice": 0.12, "music": 0.3}  # the best of 28 wrong songs held at 0.084; a tune repeats itself, so it has to hold better
+SAME, HEARD = 0.7, 0.77  # like(): the same words, as sung and as written, and as two models heard them
 GOES_ON = 0.1  # at a speed and pitch already proven; wrong songs reach 0.09 there
 
 
@@ -242,13 +247,6 @@ def bits(mix, orig, spans, part, log=lambda *x: None, also=()):
     return sorted(out, key=lambda b: b["at"][0][0]), score
 
 
-def words(b, lines):
-    """what is sung in the mix while this piece is heard for the first time in full"""
-    a, z = max(b["at"], key=lambda x: (round(x[1] - x[0], 1), -x[0]))
-    L = [(max(a, l["a"]), min(z, l["b"]), l) for l in lines]
-    return " / ".join(dict.fromkeys(l["t"].strip() for x, y, l in L if y - x > 0.45 * (l["b"] - l["a"]))) or None
-
-
 def main_ones(B, most=6):
     """the pieces worth a button: nearly the same one twice is one, and the few that are heard the longest"""
     out = []
@@ -263,24 +261,89 @@ def main_ones(B, most=6):
     return sorted(out, key=lambda q: q["at"][0][0])
 
 
+def flat(t):
+    from lyrics import sound, words as split
+
+    return " ".join(re.sub(r"(.)\1", r"\1", sound(w)[1].replace("'", "")) for w in split(t or ""))
+
+
+def like(a, b):
+    """how alike two texts sound, 0 to 1. Right words were at 0.79 or more, a wrong sheet's at 0.62 or less"""
+    m = difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()
+    return 2 * sum(x.size for x in m if x.size > 1) / max(1, len(a) + len(b))
+
+
+def inside(a, b):
+    """how much of a is in b: a label says a line once that is sung again and again"""
+    m = difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()
+    return sum(x.size for x in m if x.size > 1) / max(1, len(a)) if len(a) > 9 else 0
+
+
+def said(title, heard, sheets, old=None):
+    """the words of a piece: (text, whether only by ear). What it says already stays where the voice bears it out as well as any sheet"""
+    from lyrics import words as split
+
+    name = lambda t: "".join(split(re.sub(r"[(（\[【].*", "", t or "")))
+    ears, best = [flat(h) for h in heard if flat(h)], (0, None)
+    if not ears:
+        return None, 0
+    three = lambda t: collections.Counter(t[i : i + 3] for i in range(len(t) - 2))
+    sung, seen, L = [three(e) for e in ears], set(), []
+    for s in sheets:
+        F = [flat(t) for _, t in s["lines"]] if name(title) and name(s["title"]) == name(title) else []
+        if not F or tuple(F) in seen:
+            continue
+        seen.add(tuple(F))
+        n = [three(f + " ") for f in F]
+        ends = [i for i, c in enumerate(n) if any((c & e).total() >= 0.4 * c.total() for e in sung)]  # it begins and ends with a line that is heard
+        for a in ends:
+            c = collections.Counter()
+            for b in range(a, len(F)):
+                c += n[b]
+                if b in ends:
+                    L.append((max(2 * (c & e).total() / (c.total() + e.total()) for e in sung), a, -b, s, F))
+    for _, a, b, s, F in sorted(L, key=lambda x: x[:3], reverse=True)[:16]:  # the likeliest by their sounds, then in order
+        v = max(like(" ".join(F[a : 1 - b]), e) for e in ears)
+        if v > best[0] + 0.005:
+            best = v, [t for _, t in s["lines"][a : 1 - b]]
+    if old and (max(like(flat(old), e) for e in ears) >= max(SAME, best[0] - 0.02) or best[0] < SAME and max(inside(flat(old), e) for e in ears) > 0.9):
+        return old, 0
+    if best[0] >= SAME:
+        return " / ".join(list(dict.fromkeys(t.strip() for t in best[1]))[:8]), 0  # how it begins is enough of a long one
+    # no sheet fits, so what two of them heard, if it is more than a word or two: the one most like the rest
+    alike = [max([like(a, b) for j, b in enumerate(ears) if j != i], default=0) if len(a) > 9 else 0 for i, a in enumerate(ears)]
+    if max(alike) >= HEARD:
+        t = [h for h in heard if flat(h)][alike.index(max(alike))]
+        return " / ".join(dict.fromkeys(x.strip(" ,，") for x in re.split(r"[.!?。！？]+", t) if x.strip(" ,，"))), 1
+    return None, 0
+
+
+def reword(k, H, sheets):
+    f = f"{O}{k}/songs.json"
+    J = read(f)
+    for i, x in enumerate(J):
+        for n, q in enumerate(x.get("bits") or []):
+            if f"{k}|{i}|{n}" not in H:
+                continue
+            old = q.pop("t", None)
+            t, h = said(x["title"], H[f"{k}|{i}|{n}"], sheets, None if q.pop("h", None) else old)
+            q |= ({"t": t} if t else {}) | ({"h": 1} if h else {})
+            if t != old:
+                print(k, x["title"], q["from"], "|", old, "->", "(by ear)" if h else "", t, flush=True)
+    json.dump(J, open(f + ".part", "w"), ensure_ascii=False, indent=1)
+    os.replace(f + ".part", f)
+
+
 def put(k, T):
-    """what was found, into songs.json with its words"""
+    """what was found, into songs.json"""
     f = f"{O}{k}/songs.json"
     got, J = read(f"{T}/{k}.json"), read(f)
-    came = read(f"{S}{k}/stems.json", {}).get("from") or ""
-    heard = (read(f"{S}{k}/lyrics.json") or {}).get("lines", [])
-    if not came.startswith("Split from the DJ mix"):  # the seconds of its lyrics are those of the original it opens
-        main, heard = came.partition(": ")[2] or came, [dict(l) for l in heard]
-        for x in J:
-            for q in (got.get(f"{x['title']}|{x['artist']}") or []) if main.startswith(x["title"] + " by ") else []:
-                q["t"] = words({"at": [[q["from"], q["to"]]]}, heard)
-        heard = []
     for x in J:
         b = got.get(f"{x['title']}|{x['artist']}")
         if b is None:
             continue
         x.pop("bits", None)
-        x["bits"] = [q | {"t": w} if q["part"] == "voice" and (w := words(q, x.get("lines") or heard)) else q for q in main_ones(b)]
+        x["bits"] = main_ones(b)
         if not b:
             del x["bits"]
     json.dump(J, open(f + ".part", "w"), ensure_ascii=False, indent=1)
@@ -393,5 +456,10 @@ if __name__ == "__main__":
     T = next((a[6:] for a in sys.argv if a.startswith("--tmp=")), "/tmp/bits")
     os.makedirs(T, exist_ok=True)
     only = next((a[7:] for a in sys.argv if a.startswith("--song=")), None)
+    H = next((json.load(open(a[8:])) for a in sys.argv if a.startswith("--words=")), None)
+    if H is not None:
+        from lyrics import shelf
+
+        sheets = shelf()
     for k in A or sorted(d for d in os.listdir(O) if os.path.exists(f"{O}{d}/songs.json")):
-        put(k, T) if "--put" in sys.argv else gaps(k, T) if "--gaps" in sys.argv else main(k, T, only)
+        reword(k, H, sheets) if H is not None else put(k, T) if "--put" in sys.argv else gaps(k, T) if "--gaps" in sys.argv else main(k, T, only)

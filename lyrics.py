@@ -265,7 +265,7 @@ def song(key, heard, sheets, index):
             own.append(dict(title=x["title"], artist=x["artist"]))
             for l in x["lines"]:
                 free[(at[:, 1] > l["a"]) & (at[:, 0] < l["b"])] = False
-                out.append((l["a"], l["b"], l["t"], 0))
+                out.append((l["a"], l["b"], l["t"], l.get("h", 0)))  # h: no published lyric fits, so by ear
             continue
         here = free & np.any([(at[:, 0] >= a - 1) & (at[:, 1] <= b + 1) for a, b in x["at"]], axis=0)
         name = "".join(words(x["title"]))
