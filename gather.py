@@ -23,7 +23,7 @@ ACA = r"干声|清唱|人声|分轨|acapp?ell?a|a cappella|vocals? only|vocal tr
 INST = r"伴奏|伴唱|无人声|消音|instrumental|off ?vocal|karaoke|ktv|卡拉|backing track|(?<![a-z])inst(?![a-z])|纯音乐"
 SHOW = r"装备|大声听|录音棚|试听|环绕|车载|耳机|沉浸|hi-?fi|音响|全景声|8d|3d"  # played through somebody's effects
 KEYS = r"降\s*[\d一二三四五六]|升\s*[\d一二三四五六]|[+-]\d\s*(key|调)|变调|降调|升调|男调|女调|男版|女版|dj|remix|慢速|0\.\d+x|1\.\d+x|倍速|钢琴|吉他|piano|guitar|教学|鼓谱|萨克斯|古筝|八音盒"
-LIVE = r"歌切|切片|歌回|直播|翻唱|翻自|弹唱|cover|originally performed|in the style of|made (famous|popular) by|tribute"  # sung again by somebody else
+LIVE = r"歌切|切片|歌回|直播|翻唱|翻自|弹唱|cover|originally performed|in the style of|made (famous|popular) by|tribute|remake|re-?creat"  # sung again by somebody else
 ONLY = r"only|(?<![a-z])stems?(?![a-z])|isolated|分轨|单轨|音轨|multitrack|干声"
 KINDS = (  # what a title says a file is, the first that fits
     ("instrumental-with-backing-voices", r"(?<!无)和声伴奏|(?<!不)带和声|有和声|(?<!无)和声版伴奏|with backing"),

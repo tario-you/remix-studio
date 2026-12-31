@@ -66,6 +66,8 @@ def piece(a, v):
     how = l[1] | dict(phase=ph, heard_sec=round(float(on.sum() / len(on) * len(a) / Q), 1))
     if left < -10:
         return how | dict(real=False, why="it is the whole song, not a part of it")
+    if abs(l[1].get("ppm") or 0) > 20:
+        return how | dict(real=False, why="it runs on another clock: played or programmed again, not taken from the recording")
     if ph is None or ph > SPLIT:
         return how | dict(real=False, why="a splitter made it" if ph else "too little of it to tell")
     return how | dict(real=True, why="lines up, and its waves are its own")
@@ -201,7 +203,7 @@ def judge(d):
     for f in glob.glob(f"{d}/*.flac"):  # the tries that did not win
         if os.path.basename(f) not in [t["came"] for t in card["stems"] + [card["orig"] or {}, card.get("rough", {})] if "came" in t]:
             os.remove(f)
-    card["voice"] = "acapella" if any(t["kind"] == "lead-voice" and "made" not in t for t in card["stems"]) else "subtract" if any(t["file"] == "voice.flac" for t in card["stems"]) else "split"
+    card["voice"] = "subtract" if any(t["file"] == "voice.flac" for t in card["stems"]) else "acapella" if any(t["kind"] == "lead-voice" and "made" not in t for t in card["stems"]) else "split"
     if job["missed"]:
         card["missed"] = job["missed"]  # sites that did not answer: worth asking again
     card["took"] = round(time.time() - t0)
