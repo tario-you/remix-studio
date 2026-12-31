@@ -83,7 +83,7 @@ clean = lambda h: h["stem"] and h["left_db"] < -20
 
 
 FILE = ("url", "title", "by", "site", "codec", "kbps", "top_hz", "official")
-NUMBERS = ("left_db", "left_by_hz", "phase", "still_sec", "sung_sec", "offset", "ppm")
+NUMBERS = ("left_db", "left_by_hz", "phase", "share", "still_sec", "sung_sec", "offset", "ppm")
 row = lambda kind, name, e, **more: dict(file=name + os.path.splitext(e["file"])[1], kind=kind, real=True, came=e["file"], **{k: e[k] for k in FILE}, sec=e["real_sec"], **more)
 
 

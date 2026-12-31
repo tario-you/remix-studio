@@ -15,7 +15,8 @@ from scipy import fft, ndimage, signal
 
 SR = 44100
 FLOOR = -15  # dB: a leftover louder than this is not a stem
-SPLIT = 0.18  # phase() above this: a splitter made it. Real ones read about 0.1, splitters 0.25 to 0.85
+SPLIT = 0.15  # phase() above this: a splitter made it, or nothing tells. Real ones read up to 0.12, splitters 0.23 to 0.85
+SHARE = 0.6  # share() under this: phase() cannot be believed
 PAD = 4096
 BASE = SR / 4096  # Hz from one pitch to the next
 BEAT = SR / 1024  # moments in a second
@@ -146,6 +147,16 @@ def phase(A, B, sung):
     return round(float(((a[on] * np.conj(b[on])).real / (ma[on] * mb[on])).mean()), 2) if on.sum() > 1000 else None
 
 
+def share(A, B, sung):
+    """How much of B, at A's level, is in A where B is under a tenth of A: about 1 for a real piece, 0.86 to 1.56. Well under that,
+    B holds something that A does not, noise or other sounds, and that is also what makes phase() read a splitter's B as real."""
+    k, s = band(215, 4950), lambda X: ndimage.uniform_filter(X, (7, 5))
+    a, b = (X[k].mean(1) for X in (A, B))
+    pa, pb = s(np.abs(a) ** 2), s(np.abs(b) ** 2)
+    on = (pb < 0.1 * pa) & (pa > np.percentile(pa, 60)) & sung
+    return round(float((a[on] * np.conj(b[on])).real.sum() / ((np.abs(b[on]) ** 2).sum() + 1e-20)), 2) if on.sum() > 1000 else None
+
+
 def curve(ab, bb):
     """The level and tone that turn B into its part of A, from the sums of A times B and of B squared where nobody sings: a smooth
     curve over the pitches."""
@@ -197,11 +208,13 @@ def compare(a, b, sr):
     left = round(float(db(e(R, low) / e(A, low))), 1)
     m = lambda X: db(ndimage.uniform_filter1d((np.abs(X[band(200, 5000)]) ** 2).sum((0, 1)), 9))
     sung = (m(R) - m(A) > max(-9, left + 6)) & (m(A) > np.percentile(m(A), 90) - 20)
-    how = dict(left_db=left, phase=phase(A, B, sung), still_sec=round(sec, 1), sung_sec=round(float(sung.sum() / BEAT), 1), pushed=round(float(np.median(g[sung])), 2) if sung.any() else 1.0)
+    how = dict(left_db=left, phase=phase(A, B, sung), share=share(A, B, ~low), still_sec=round(sec, 1), sung_sec=round(float(sung.sum() / BEAT), 1), pushed=round(float(np.median(g[sung])), 2) if sung.any() else 1.0)
     if sung.sum() < 0.08 * len(sung):
         return how | dict(stem=False, why="the two are the same all through: it has the voice in it too" if left < -8 else "never cancels: another recording or a changed copy"), low, g
     if (how["phase"] or 0) > SPLIT:
         return how | dict(stem=False, why="a splitter made this instrumental, so what is left is only the splitter's voice"), low, g
+    if how["share"] is not None and how["share"] < SHARE:
+        return how | dict(stem=False, why="too noisy a copy, or a changed one, to tell from a splitter's"), low, g
     return how | verdict(left), low, g
 
 
