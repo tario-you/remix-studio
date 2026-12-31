@@ -56,7 +56,7 @@ Then you change what you want and press **Export MP4**. The video is the studio 
 | Scroll over the piano roll | Move around. With Cmd or Ctrl, zoom |
 | **DJ clips** | Movie lines, spoken lines, anime voices and hooks. Play one, search the words in English or Chinese, then press Add or drag it onto the timeline |
 | **Keyboards** | The soft leads, plucks and chords of Douyin DJ versions, plus the riffs played on them. Try a sound with the mouse or the computer keys (A to P, Z and X change octave), then press Add or drag it onto the timeline and edit its notes |
-| **Stems** | Every stem of the open song on its own: its waveform, a play button, and whether it is in the remix. Click a waveform to play from there. Real recordings found for the song, its voice and its instrumental, are listed first |
+| **Stems** | Every stem of the open song on its own: its waveform, a play button, and whether it is in the remix. Click a waveform to play from there. Real recordings found for the song, its voice and its instrumental, are listed first. Where a song has both, **Use this** puts the real voice in the remix instead of the split one, and back |
 | **TikTok beats** | The soft beats of DJ love songs: kick, clap, hats, bouncy bass, risers and a high voice chop. Play one over your song, press Add or drag it onto the timeline, then click its steps in the channel rack or its notes in the piano roll |
 | **Pump**, with a beat on the timeline | How far the music dips under each kick |
 | Drag a clip, or its edge | Move it, or make it longer or shorter |

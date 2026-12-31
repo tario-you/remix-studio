@@ -201,6 +201,28 @@ function dryNow(d) {
   for (const f of fs.readdirSync(w)) fs.renameSync(path.join(w, f), path.join(d, f));
   fs.rmSync(w, { recursive: true, force: true });
 }
+// A song can have two voices: the one split out of it and the real recording. The one not in use waits in voice/, and
+// voice/using says which is in. What was slowed or tuned from the old one is made again.
+function voice(id, use) {
+  const d = dir(id),
+    w = path.join(d, 'voice'),
+    now = path.join(w, 'using');
+  if (!['real', 'split'].includes(use) || !fs.existsSync(now)) throw new Error('This song has one voice');
+  if (fs.readFileSync(now, 'utf8').trim() === use) return;
+  if (jobs.has(id)) throw new Error('A new speed or pitch is still being made. Try again in a moment');
+  const files = ['vocals.pcm', 'air.pcm', 'peaks.bin'];
+  if (!files.every((f) => fs.existsSync(path.join(w, f)) && fs.existsSync(path.join(d, f))))
+    throw new Error('That voice is not here');
+  for (const f of files) {
+    fs.renameSync(path.join(d, f), path.join(w, `${f}.old`));
+    fs.renameSync(path.join(w, f), path.join(d, f));
+    fs.renameSync(path.join(w, `${f}.old`), path.join(w, f));
+  }
+  fs.writeFileSync(now, use);
+  for (const f of fs.readdirSync(d))
+    if (/^[\d.]+_-?[\d.]+_-?[\d.]+$/.test(f) || f === 'tuned' || f === 'takes')
+      fs.rmSync(path.join(d, f), { recursive: true, force: true });
+}
 // Songs split on another machine arrive packed, at a third of the size, and are unpacked the first time they are opened.
 const opening = new Map();
 const unpack = (d) => {
@@ -498,6 +520,8 @@ http
         }
         if (a === 'songs' && act === 'stretch' && q.method === 'POST') return stretch(r, id, u);
         if (a === 'songs' && act === 'tune' && q.method === 'POST') return await tune(q, r, id);
+        if (a === 'songs' && act === 'voice' && q.method === 'POST')
+          return (voice(id, u.searchParams.get('use')), J(r, { ok: 1 }));
         if (a === 'songs' && act === 'take' && q.method === 'POST') return await take(r, id, u);
         if (a === 'import' && q.method === 'POST') return await importSong(q, r, u);
         if (a === 'reveal' && q.method === 'POST') {

@@ -20,16 +20,18 @@ const wav = (b) => {
   h.setUint32(40, b.byteLength, true);
   return new Blob([h, b], { type: 'audio/wav' });
 };
-export function stemPanel({ S, mk, sides, mutate, id, pause, size, silent, say, newId }) {
+export function stemPanel({ revoice, S, mk, sides, mutate, id, pause, size, silent, say, newId }) {
   let on = null, // { key, pad, at0, url } the one that is playing
     info = {},
     of = null,
+    wait = false,
     ask = 0;
   const load = async () => {
     of = id();
     info = await fetch(`songs/${of}/stems.json`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : {}))
       .catch(() => ({}));
+    if (info.swap) info.using = (await fetch(`songs/${of}/voice/using`, { cache: 'no-store' }).then((r) => r.text())).trim();
   };
   const hook = () => Math.max(0, S.song.t0 + ((S.song.hook?.[0] ?? 0) * 240) / S.song.bpm);
   const at = () => (on ? on.at0 + on.pad.currentTime : null);
@@ -159,6 +161,28 @@ export function stemPanel({ S, mk, sides, mutate, id, pause, size, silent, say, 
       b.dataset.k = `use${x.key}`;
       b.setAttribute('aria-label', u ? `Take ${x.name} out of the remix` : `Add ${x.name} to the remix`);
       b.onclick = () => (use(x.stem), rows());
+      r.append(b);
+    }
+    if (x.voice && info.swap) {
+      const u = info.using === 'real',
+        b = mk('button', u ? 'use on' : 'use', wait ? 'Changing' : u ? 'In the remix' : 'Use this');
+      b.dataset.k = 'realvoice';
+      b.disabled = wait;
+      b.setAttribute('aria-label', u ? 'Go back to the voice split out of the song' : 'Use the real voice in the remix');
+      b.onclick = async () => {
+        stop();
+        wait = true;
+        rows();
+        try {
+          await revoice(u ? 'split' : 'real');
+          info.using = u ? 'split' : 'real';
+        } catch (e) {
+          say(e.message);
+          setTimeout(() => say(''), 5000);
+        }
+        wait = false;
+        rows();
+      };
       r.append(b);
     }
     cv.title = 'Click to play from there';

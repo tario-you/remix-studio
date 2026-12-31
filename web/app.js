@@ -1655,7 +1655,23 @@ const keys = keyPanel({
   },
 });
 const beats = beatPanel({ S, mk, sides, mutate, hear, only, player: () => player, grow, size, newId });
+// the real recording of the voice instead of the one split out of the song, or back
+const revoice = async (use) => {
+  hush();
+  if (S.playing) await play();
+  await J(`/api/songs/${id}/voice?use=${use}`, { method: 'POST' });
+  S.peaks = new Uint8Array(await (await fetch(`songs/${id}/peaks.bin`, { cache: 'no-store' })).arrayBuffer());
+  asked.clear();
+  tuned.clear();
+  tuned.set('', null);
+  Object.assign(player.A, { regions: [], tuned: null });
+  player.A.rev.clear();
+  S.ready = player.A.ensure(S.p);
+  await S.ready;
+  dirty = true;
+};
 const stems = stemPanel({
+  revoice,
   S,
   mk,
   sides,
