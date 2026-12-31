@@ -227,10 +227,12 @@ function voice(id, use) {
       fs.rmSync(path.join(d, f), { recursive: true, force: true });
 }
 // Every song's lyrics, kept in memory and read again when one changes. What is typed is looked for as it is written, then by
-// how it sounds: in pinyin, or in characters that sound the same, because some lines are only written down by ear.
+// how it sounds: in pinyin, or in characters that sound the same or nearly so, because some lines are only written down by ear.
 const sheets = new Map(),
   spoken = new Map(); // a character -> its pinyin, learned from the lyrics themselves
 const fold = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+// gen for geng, si for shi: how it is often said, and often typed
+const near = (p) => p.replace(/([aei]n)g+/g, '$1').replace(/([zcs])h/g, '$1');
 const WORDS = /[\u3400-\u9fff]|[\u3040-\u30ff]|[\uac00-\ud7af]|[a-z0-9à-ÿ]+(?:'[a-z]+)?/g;
 function sung() {
   const have = new Set();
@@ -245,6 +247,7 @@ function sung() {
       l.f = fold(l.t);
       l.g = l.s ? fold(l.s) : l.f;
       l.q = fold(l.p);
+      l.e = near(l.q);
       const w = (l.s || l.t).toLowerCase().replace(/’/g, "'").match(WORDS) || [],
         p = l.p.split(' ');
       if (w.length === p.length) w.forEach((c, i) => /[\u3400-\u9fff]/.test(c) && spoken.set(c, p[i]));
@@ -276,7 +279,9 @@ function inLyrics(text) {
   const by = look((x) => [x.f, x.g], q);
   if (by.length) return by;
   const p = [...q].map((c) => spoken.get(c) ?? c).join('');
-  return p.length > 3 ? look((x) => [x.q], p) : [];
+  if (p.length < 4) return [];
+  const said = look((x) => [x.q], p);
+  return said.length ? said : look((x) => [x.e], near(p));
 }
 // A song that is not open can be heard too, whole or one stem at a time. It plays from its best part on, or from a second
 // of it, and its layers stay packed.
