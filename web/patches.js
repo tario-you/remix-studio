@@ -29,15 +29,16 @@ export const PATCHES = [
   },
   // measured 5.4 dB from the original, averaged over 40 bands
   {
-    id: 'arpblip',
-    name: 'Arp Blip',
-    kind: 'lead',
+    id: 'epiano',
+    name: 'E.piano 01',
+    zh: '电钢琴',
+    kind: 'piano',
     from: 'FL Studio Mobile, M32DCCLXVII demo',
     url: 'https://www.bilibili.com/video/BV1BR4y1u7N6?t=54',
     how: 'Rebuilt',
-    order: 55,
+    order: 254,
     mid: 65,
-    gain: 0.066,
+    gain: 0.045,
     amp: [0.0152, 0.407, 0.34, 0.05],
     osc: [
       {
@@ -137,7 +138,7 @@ export const PATCHES = [
     from: 'Serum, 吃瓜王萌零 lesson',
     url: 'https://www.bilibili.com/video/BV18g1oYaEth?t=23',
     how: 'Rebuilt',
-    order: 39,
+    order: 38,
     mid: 72,
     gain: 0.092,
     amp: [0.0234, 3.57, 0.461, 0.05],
