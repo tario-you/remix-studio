@@ -634,7 +634,7 @@ def entries(m):
 
 NAMES = {"riser": "Riser", "crash": "Crash", "fall": "Falling whoosh", "rise": "Rising whoosh", "whoosh": "Whoosh", "fill": "Drum fill", "roll": "Drum roll", "boom": "Big boom", "hit": "Hit"}
 NAMES |= {"stab": "Synth stab", "chord": "Synth chord", "swell": "Synth swell", "bright": "Bright stab", "riff": "Bright synth riff", "beat": "Beat", "bass": "Bass line"}
-PLAYS = {"pluck": "Plucked melody", "piano": "Piano", "guitar": "Guitar", "brass": "Brass", "wind": "Flute", "bells": "Bells"}
+PLAYS = {"pluck": "Plucked melody", "guitar": "Guitar", "brass": "Brass", "wind": "Flute"}  # its piano and bells were right 3 times in 9
 SURE = {"beat": 0.9, "bass": 0.9, "tune": 0.75, "shake": 0.7, "riff": 0.6, "bright": 0.65, "boom": 0.65, "hit": 0.6, "stab": 0.55, "chord": 0.5, "swell": 0.55}
 
 
