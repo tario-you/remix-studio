@@ -544,4 +544,6 @@ http
   .listen(PORT, '127.0.0.1', () => {
     console.log(`Remix studio: http://localhost:${PORT}`);
     nextSong();
+    fill();
+    setInterval(fill, 6e5);
   });
