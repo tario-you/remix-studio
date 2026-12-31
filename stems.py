@@ -103,8 +103,11 @@ def judge(d):
         e["match_db"] = alike(ref, e["low"]) if ref is not None else min([alike(x["low"][Q * 20 : Q * 80], e["low"]) for x in have if x is not e and len(x["low"]) > Q * 90] or [0.0])
     good = [e for e in have if e["match_db"] <= -6 or ref is None and e["listed"]]
     proof = f"lines up with {job['sample']['by']}'s own sample of it" if ref is not None else "listed by the shop under the singer's name, as long as it should be" if any(e["listed"] for e in good) else "two or more copies are the same recording"
+    proven = bool(good)
     if not good and have and ref is None:
         good, proof = have[:1], "by its name and length only"
+    elif not good:
+        good, proof = [e for e in have if e["listed"] and e["theirs"]][:1], f"under the singer's name in the shop's list and as long, but not the recording in {job['sample']['by']}'s sample" if ref is not None else ""
     others = [e for e in have if e not in good and e["theirs"]]  # sung again by the same singer, perhaps, with an instrumental of its own
     # the cleanest copy: closest to the label's sample, then the one with more in it
     good.sort(key=lambda e: (e["codec"] in LOSSLESS and e["top_hz"] >= 19000, min(-e["match_db"], 24) + min(e["top_hz"], 20000) / 2000 + min(e["kbps"], 320) / 80 + 1.5 * e["official"]), reverse=True)
@@ -139,7 +142,7 @@ def judge(d):
                     card["stems"].append(row(e["kind"], e["kind"], e, why=h["why"], **{k: h[k] for k in NUMBERS if k in h}))
                 else:
                     turned(e, why=h["why"], phase=h.get("phase"), made="with a splitter" if (h.get("phase") or 0) > SPLIT else None)
-        card["orig"] = row("orig", "orig", o, proof="another recording by the same singer, proven by its own instrumental" if o in others else proof, match_db=o["match_db"], listed=o["listed"])
+        card["orig"] = row("orig", "orig", o, proof="another recording by the same singer, proven by its own instrumental" if o in others else proof, proven=proven or o in others, match_db=o["match_db"], listed=o["listed"])
         if o in others:
             card["stems"].append(row("orig-as-first-listed", "orig-as-first-listed", good[0], proof=proof, match_db=good[0]["match_db"], listed=good[0]["listed"]))
         # our own copy of the mix, and of the other mixes that have this song in them
