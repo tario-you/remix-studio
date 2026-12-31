@@ -100,8 +100,15 @@ export function stem(mk, x, { live, play, seek, right, key }) {
   return r;
 }
 // a bit of a stem, round and round without a gap; as much of an Audio element as is needed here
-export function loop(src, silent) {
+export function loop(src, silent, sec) {
   let c, n, t0, off;
+  if (sec > 20) {
+    // too long to wait for: it streams, and starts over at its end
+    const pad = new Audio(src);
+    pad.volume = silent ? 0 : 1;
+    pad.addEventListener('ended', () => (pad.load(), pad.play().catch(() => {})));
+    return pad;
+  }
   return {
     async play() {
       c = new AudioContext();

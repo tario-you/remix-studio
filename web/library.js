@@ -44,10 +44,10 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
       const from = S.ready.find((s) => s.id === id)?.start;
       if (at == null && part === 'song' && from != null) at = from;
       const src = `/api/songs/${id}/preview?part=${encodeURIComponent(part)}${at == null ? '' : `&at=${at.toFixed(3)}`}`,
-        pad = to ? loop(`${src}&to=${to.toFixed(3)}`, silent) : new Audio(src);
+        pad = to ? loop(`${src}&to=${to.toFixed(3)}`, silent, to - at) : new Audio(src);
       pad.volume = silent ? 0 : 1;
       on = { id, part, at, to, pad };
-      pad.onended = () => on?.pad === pad && quiet();
+      if (!to) pad.onended = () => on?.pad === pad && quiet();
       pad.play().catch(() => {
         if (on?.pad !== pad) return;
         quiet();
