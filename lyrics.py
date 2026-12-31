@@ -65,12 +65,11 @@ def shelf():
         kind, a, b = (k.split(":", 2) + [""])[:3]
         if kind == "qq":
             a, b = k[3:].partition("|")[::2]
-            m = re.search(r"\]\s*(.{1,60}?) - (.{1,60})", t)
             title, artist, cover, love = a, b.replace("\n", "/"), True, 0
         else:
             title, artist, cover, love = names.get((a, b), ("", "", True, 0))
         out.append(dict(title=title, artist=artist, cover=cover, love=love, lines=sheet(t)))
-    for x in read(KEPT, []):
+    for x in read(KEPT, {"sheets": []})["sheets"]:
         out.append(dict(title=x["title"], artist=x["artist"], cover=False, love=0, lines=sheet(x["lyric"])))
     return [x for x in out if len(x["lines"]) > 2]
 
@@ -224,43 +223,61 @@ def song(key, heard, sheets, index):
     return dict(lines=lines, sheets=[dict(title=sheets[i]["title"], artist=sheets[i]["artist"]) for i in used], sung=len(w), known=known)
 
 
-def ask(todo, heard):
-    """The sheets still missing, by the words heard: NetEase's lyric search, and lrclib's for the rest."""
-    kept, got = read(KEPT, []), 0
-    have = {(x["title"], x["artist"]) for x in kept}
+def called(key):
+    """What a song may be called: its real name, the songs inside it, and what the list calls it."""
+    r, x = read(L + "origin.json", {}).get(key, {}), next((x for l in read(L + "lists.json", []) for x in l["songs"] if x["key"] == key), {})
+    inside = read(f"{S}{key}/stems.json", {}).get("songs", [])
+    l = [(p.get("title"), p.get("artist")) for p in [*inside, r, *(r.get("parts") or [])]] + [(x.get("title"), x.get("artist"))]
+    clean = lambda t: re.sub(r"[(（\[【].*?[)）\]】]|\b(dj|remix)\b", " ", t or "", flags=re.I).strip()
+    return list(dict.fromkeys((clean(t), re.split(r"[/、,&\n]", a or "")[0].strip()) for t, a in l if clean(t)))
+
+
+def ask(todo):
+    """The sheets still missing, by the song's name and by the words heard: NetEase, and lrclib for the rest of the world."""
+    kept = read(KEPT, {"asked": [], "sheets": []})
+    asked, have, got = set(kept["asked"]), {(x["title"], x["artist"]) for x in kept["sheets"]}, 0
+    ref = dict(Referer="https://music.163.com/")
 
     def get(u, **h):
-        time.sleep(1.2)
+        time.sleep(1.1)
         return json.load(urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0", **h}), timeout=10))
 
+    def add(title, artist, lyric):
+        nonlocal got
+        if len(lyric or "") > 80 and (title, artist) not in have:
+            kept["sheets"].append(dict(title=title, artist=artist, lyric=lyric))
+            got += 1
+        have.add((title, artist))
+
+    def netease(q, kind):
+        f = get("https://music.163.com/api/search/get?" + urllib.parse.urlencode(dict(s=q, type=kind, limit=6)), **ref)
+        for s in ((f.get("result") or {}).get("songs") or [])[:3]:
+            n = s["name"], "/".join(a["name"] for a in s["artists"])
+            if n not in have:
+                add(*n, (get(f"https://music.163.com/api/song/lyric?id={s['id']}&lv=1&kv=1&tv=-1", **ref).get("lrc") or {}).get("lyric"))
+
+    def lrclib(q):
+        for s in get("https://lrclib.net/api/search?" + urllib.parse.urlencode(dict(q=q)))[:3]:
+            add(s["trackName"], s["artistName"], s.get("syncedLyrics") or s.get("plainLyrics"))
+
     for key, r in todo:
-        l = sorted((x for x in r["lines"] if x.get("h")), key=lambda x: -len(words(x["t"])))[:3]
-        for x in l:
+        names = [f"{t} {a}".strip() for t, a in called(key)[:5]]
+        l = [x["t"] for x in r["lines"] if x.get("h")]
+        l = sorted({" ".join(l[i : i + 2]) for i in range(len(l))}, key=lambda t: -min(len(words(t)), 14))[:3]
+        han = lambda t: re.search(f"[{HAN}]", t)
+        for fn, q in [(lambda q: netease(q, 1), n) for n in names] + [(lrclib, n) for n in names if not han(n)] + [(lambda q: netease(q, 1006), simple(x)) if han(x) else (lrclib, x) for x in l]:
+            if q in asked:
+                continue
+            asked.add(q)
             try:
-                if re.search(f"[{HAN}]", x["t"]):
-                    ref = dict(Referer="https://music.163.com/")
-                    f = get("https://music.163.com/api/search/get?" + urllib.parse.urlencode(dict(s=simple(x["t"]), type=1006, limit=6)), **ref)
-                    for s in ((f.get("result") or {}).get("songs") or [])[:3]:
-                        n = (s["name"], "/".join(a["name"] for a in s["artists"]))
-                        if n not in have:
-                            t = (get(f"https://music.163.com/api/song/lyric?id={s['id']}&lv=1&kv=1&tv=-1", **ref).get("lrc") or {}).get("lyric") or ""
-                            have.add(n)
-                            if len(t) > 80:
-                                kept.append(dict(title=n[0], artist=n[1], lyric=t))
-                                got += 1
-                else:
-                    for s in get("https://lrclib.net/api/search?" + urllib.parse.urlencode(dict(q=x["t"])))[:3]:
-                        n, t = (s["trackName"], s["artistName"]), s.get("syncedLyrics") or s.get("plainLyrics") or ""
-                        if n not in have and len(t) > 80:
-                            have.add(n)
-                            kept.append(dict(title=n[0], artist=n[1], lyric=t))
-                            got += 1
+                fn(q)
             except Exception as e:
                 print("ask", key, str(e)[:90])
                 if re.search(r"\b(403|412|429)\b", str(e)):  # it wants a rest
-                    write(KEPT, kept)
+                    asked.discard(q)
+                    write(KEPT, kept | {"asked": sorted(asked)})
                     return got
-    write(KEPT, kept)
+        write(KEPT, kept | {"asked": sorted(asked)})
     return got
 
 
@@ -279,8 +296,8 @@ if __name__ == "__main__":
                     index[g].add(i)
         for k in todo:
             done[k] = song(k, heard[k], sheets, index)
-        todo = [k for k in todo if done[k]["sung"] >= 20 and done[k]["known"] < 0.55 * done[k]["sung"]]
-        if turn or "--ask" not in sys.argv or not ask([(k, done[k]) for k in todo], heard):
+        todo = [k for k in todo if done[k]["sung"] >= 20 and done[k]["known"] < 0.8 * done[k]["sung"]]
+        if turn or "--ask" not in sys.argv or not ask([(k, done[k]) for k in todo]):
             break
     for k, r in done.items():
         write(f"{S}{k}/lyrics.json", r)
