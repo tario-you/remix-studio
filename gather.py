@@ -384,7 +384,7 @@ def settle(L):
         if mine.get("same") and song(read(f"{L}/orig/{mine['same']}/card.json")) != song(mine):  # that mix has another name now
             os.remove(f"{L}/orig/{where}/card.json")
             mine = {}
-        if c and (not mine or mine.get("same") == w and mine["voice"] != c["voice"]):
+        if c and (not mine or mine.get("same") == w and mine.get("voice") != c["voice"]):
             os.makedirs(f"{L}/orig/{where}", exist_ok=True)
             m = c.get("mixes", {}).get(key)
             write(f"{L}/orig/{where}/card.json", dict(title=r["title"], artist=r["artist"], same=w, voice=c["voice"], ready=True) | ({} if m is None else dict(mix_match=m, same_recording=m > 0.95)))
