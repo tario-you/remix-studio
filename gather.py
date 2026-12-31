@@ -308,13 +308,14 @@ song = lambda r: (r.get("title"), r.get("artist") or "")
 
 def jobs(L, ways=0):
     """[(folder under LIB/orig, the mix it is for, song)]: the main song of a mix in KEY, the others it uses in KEY/1, KEY/2..."""
-    out = []
+    out, sure = [], {}
     for k, r in (read(f"{L}/orig/more.json") | {k: r for k, r in read(f"{L}/origin.json").items() if (r.get("ways") or 0) >= ways and r.get("same") is not True}).items():
+        sure[k] = r.get("ways", 9) or 0
         for n, p in enumerate(r.get("parts") or [r]):
             p = r if n == 0 and r.get("title") else p
             if p.get("title") and not p.get("uncertain"):
                 out.append((f"{k}/{n}" if n else k, k, dict(title=p["title"], artist=p.get("artist") or "", sec=p.get("sec") or 0)))
-    return sorted(out, key=lambda j: "/" in j[0])  # what is sung first, the borrowed pieces after
+    return sorted(out, key=lambda j: ("/" in j[0], -min(sure[j[1]], 2)))  # what is sung first, the borrowed pieces after, and the surest names first
 
 
 def owed(card):
