@@ -15,6 +15,7 @@ for k in ("title", "artist", "out"):
     ap.add_argument(f"--{k}", required=True)
 ap.add_argument("--sec", type=float, default=0)
 ap.add_argument("--rest", action="store_true")  # let Bilibili rest, and look on the others
+ap.add_argument("--loose", action="store_true")  # the usual search was done before: go straight to the wider ones
 ap.add_argument("--near", action="store_true")  # take another version when this one is nowhere
 ap.add_argument("--url", default="")  # a copy already known to be right
 a = ap.parse_args()
@@ -129,7 +130,7 @@ both = [f"{a.title} {a.artist}", f"{a.artist} {re.sub(r"^(the|a|an) ", "", a.tit
 if a.url:
     got.append((99, a.url, dict(title=a.title, channel=a.artist)))
 for name, where, ask in (("Kuwo", kuwo, both[:1]), ("Bilibili", bilibili, both[:1]), ("Bilibili", bilibili, both[1:]), ("SoundCloud", soundcloud, both[:1]), ("NetEase", netease, both[:1]), ("YouTube", youtube, both[:1])):
-    if a.url:
+    if a.url or a.loose:
         break
     if name == "Bilibili" and (a.rest or limited()):
         continue
@@ -174,6 +175,22 @@ def fetch(got, least, near=""):
 
 
 fetch(got, 6.5)
+# Small uploads leave the singer out: the same name at the same length, to the second or two, is the song.
+if a.near and a.sec and len(bare) > 1:
+    l = []
+    for where in (kuwo, bilibili, soundcloud, netease):
+        if where is bilibili and limited():
+            continue
+        try:
+            for e in where(re.sub(r"[(（\[【|].*", "", a.title).strip() or a.title):
+                t, by, d = low((e or {}).get("title")), low((e or {}).get("channel")), abs(((e or {}).get("duration") or 0) - a.sec)
+                if d <= 2 and bare in flat(t) and not set(re.findall(OTHER, t)) - asked:
+                    l.append((9 - d + (4 if any(x in flat(t) + flat(by) for x in names) else 0) + 2 * len(asked & set(re.findall(OTHER, t))) + (1 if flat(t) == bare else 0), e["url"], e))
+        except Exception as x:
+            why = why if limited() else str(x)
+    l.sort(key=lambda g: -g[0])
+    for g in l[:4]:
+        fetch([g], 0, "" if g[0] >= 11 else "the same name and length, maybe another singer")
 # A DJ's edit that no open site has: another DJ version of the same song, and if there is none, the song itself
 EDIT = r"dj|remix|mix|慢摇|摇|氛围|旋律|降调|降速|加速|动感|混搭|纯享|语录|女声|男声|温柔|0\.\d|1\.\d|x\b|版"
 if a.near and not limited() and (re.search(EDIT, low(a.title)) or "dj" in low(a.artist)):
