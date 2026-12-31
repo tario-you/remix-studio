@@ -8,9 +8,15 @@ The last line printed is JSON: {"title","artist","sec","line","how":[...],"sure"
 "parts" is every original heard in the mix, with its role and from and to in seconds: a mix can be made of several.
 origin.py --library SONGS_DIR [--only KEY ...]  names a whole library into SONGS_DIR/_library/origin.json, a song at a time.
 
-Two ways that do not lean on each other prove a name: the sound (Kugou, NetEase and Shazam name the same song over
-several windows) and the words (what a local speech model hears is in that song's published lyric). The clip's own name
-only says where to look. Which recording came first is what the catalogs say of it: Kugou and NetEase mark originals."""
+Two ways that do not lean on each other prove a name; "proof" says which ones a song has:
+sound    Kugou, NetEase and Shazam name the same song over several windows
+words    what a local speech model hears is in that song's lyric, word for word or, from a rough hearing, sound by sound
+page     the lyric on the clip's own QQ Music, Kugou or NetEase page is that song's (one word, however many shops repeat it)
+writer   the page credits who wrote that song; name: the page has the song's words, and the clip its name as well
+people   someone under the clip's page says which song it is; credit: NetEase names the song it was made from
+title    the clip is named after a line that only this song has; catalog: a catalog marks this very recording an original
+"file_is" is set when the audio we hold is some other song than the clip it stands for. The clip's own name alone only says
+where to look. Which recording came first is what the catalogs say of it: Kugou and NetEase mark originals."""
 
 import os
 
@@ -299,6 +305,16 @@ def netease(q, lyric=False):
         return out
 
     return kept(f"ne{lyric:d}:{q}", make) or []
+
+
+def credited(i):
+    """The recording a cover is credited to, by its number: some are in no search."""
+
+    def make():
+        r = ask("netease", f"https://music.163.com/api/song/detail?ids=[{i}]", Referer="https://music.163.com/")
+        return None if r is None else [dict(at="netease", id=x["id"], title=x["name"], artist="/".join(n["name"] for n in x["artists"]), sec=round(x["duration"] / 1000), first=True, cover=False, of=None, when=(x.get("album") or {}).get("publishTime") or 0, love=(x.get("popularity") or 0) / 20, lyric="") for x in r.get("songs") or []]
+
+    return kept(f"by:{i}", make) or []
 
 
 def kugou(q, lyric=False):
@@ -766,8 +782,13 @@ def find(heard, marks, title, artist, sec, told=()):
     for n in dict.fromkeys((names_in(c["title"]) or [c["title"]])[0] for c in tops):
         for j in [many.submit(netease, n), many.submit(kugou, n), many.submit(netease, n + " 原唱"), many.submit(kugou, n + " 原唱")]:
             add(j.result())
-    if top["of"]:
-        add(netease(f"{top['of']['title']} {top['of']['artist']}"))
+    # who the covers say they are of, 把回忆拼好给你 by 王贰浪, even when no search for the name shows that recording
+    names_of = {core(c["title"]) for c in tops}
+    said_of = Counter((c["of"]["title"], c["of"]["artist"], c["of"]["id"]) for c in got.values() if c["of"] and (c is top or core(c["title"]) in names_of) and not re.search(EDITED, low(c["of"]["title"] + " " + c["of"]["artist"])))
+    for t, w, i in [k for k, _ in said_of.most_common(2)]:
+        add(netease(f"{t} {w}"))
+        if not any(same_who(c["artist"], w) and flat(c["title"]) == flat(t) for c in got.values()):
+            add(credited(i))
     own = sheet(top)
     known = {flat(n) for c in tops for n in aka(c["title"])} | {core(c["title"]) for c in tops}
     kin = [c for c in got.values() if core(c["title"]) in known or known & {flat(n) for n in aka(c["title"])} or (c.get("share", 0) > 0.7 * most > 0.1)]
