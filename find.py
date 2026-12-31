@@ -21,7 +21,7 @@ a = ap.parse_args()
 # other people's versions; skipped unless the title asked for names one
 OTHER = (
     r"现场|現場|演唱会|演唱會|音乐会|翻唱|翻自|卡拉|伴奏|纯音乐|教学|教程|钢琴|吉他|dj版|慢摇|加速|降调|0\.8x|一小时|循环|合集|串烧|女声|男声|女版|男版|童声|铃声|片段|预告|合唱|练习室|舞蹈"
-    r"|(?<![a-z])(?:live|cover|karaoke|ktv|instrumental|reaction|tutorial|lesson|guitar|piano|dj|remix|slowed|sped|nightcore|8d|1 hour|playlist|mashup|ai|teaser|choir|concert|acoustic|tabs?|playalong)(?![a-z])"
+    r"|(?<![a-z])(?:live|cover|karaoke|ktv|instrumental|reaction|tutorial|lesson|guitar|piano|dj|remix|slowed|sped|nightcore|8d|1 hour|playlist|mashup|ai|teaser|choir|concert|acoustic|tabs?|playalong|edit|extended|bootleg|flip|rework|mix|phonk|hardstyle|techno|house|type beat|demo|loop|looped|reverb|sub|transition)(?![a-z])"
 )
 low = lambda s: unicodedata.normalize("NFKC", s or "").lower()
 flat = lambda s: re.sub(r"[\W_]+", "", low(s))
