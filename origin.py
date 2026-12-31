@@ -4,7 +4,7 @@
 # ///
 """a DJ mix, remix, sped-up or renamed clip -> the original song it was made from.
 origin.py --title T --artist A [--file AUDIO] [--voice SPLIT_VOICE] [--sec N]
-The last line printed is JSON: {"title","artist","sec","line","how":[...],"sure":0-1,"ways":0-3} or {"error"}.
+The last line printed is JSON: {"title","artist","sec","line","how":[...],"sure":0-1,"ways":0-4} or {"error"}.
 origin.py --library SONGS_DIR [--only KEY ...]  names a whole library into SONGS_DIR/_library/origin.json, a song at a time.
 
 Two ways that do not lean on each other prove a name: the sound (Kugou, NetEase and Shazam name the same song over
@@ -320,7 +320,8 @@ def kugou_hears(x8):
 
 NODE = """import {createInterface} from 'node:readline'; const {neteaseName} = await import(process.argv[2]);
 for await (const l of createInterface({input: process.stdin})) { const {i, pcm} = JSON.parse(l);
-neteaseName(Buffer.from(pcm, 'base64')).catch(() => null).then(r => console.log(JSON.stringify({i, r}))) }"""
+neteaseName(Buffer.from(pcm, 'base64')).catch(() => null).then(r => console.log(JSON.stringify({i, r}))) }
+process.exit(0);"""
 node, waits, nl, two = None, {}, threading.Lock(), threading.Semaphore(3)  # more at once and it runs out of its own time
 
 
@@ -480,6 +481,8 @@ def find(heard, marks, title, artist, sec):
         jobs += [many.submit(netease, n), many.submit(kugou, n)]
     for n in names[:2]:
         jobs += [many.submit(netease, f"{n} {artist.split(chr(10))[0]}"), many.submit(kugou, f"{n} {artist.split(chr(10))[0]}")]
+    for l in [n for n in names[:4] if len(set(tokens(n))) >= 5]:  # clips are often named after a line instead of the song
+        jobs.append(many.submit(netease, l, True))
     for l in lines(heard):
         jobs += [many.submit(netease, l, True), many.submit(kugou, l)]
     if western:
@@ -510,16 +513,16 @@ def find(heard, marks, title, artist, sec):
         top = max(look, key=lambda c: (c["share"] + 0.02 * trust(c)))
         most = top["share"]
     else:
-        l = [c for c in look if core(c["title"]) in named]
+        l = [c for c in look if core(c["title"]) in named or named_after(title, c["lyric"])]
         if not l:
             return None, 0, []
-        top, most = max(l, key=lambda c: (core(c["title"]) == core(title), trust(c))), 0
+        top, most = max(l, key=lambda c: (named_after(title, c["lyric"]), core(c["title"]) == core(title), trust(c))), 0
     # the same song by everyone who sang it: the same words, whatever the name
     if text and most < 0.12:
-        l = [c for c in look if core(c["title"]) in named]
+        l = [c for c in look if core(c["title"]) in named or named_after(title, c["lyric"])]
         if not l:
             return None, most, []
-        top = max(l, key=lambda c: (core(c["title"]) in {core(t) for t in from_sound}, trust(c)))
+        top = max(l, key=lambda c: (named_after(title, c["lyric"]), core(c["title"]) in {core(t) for t in from_sound}, trust(c)))
     n = (names_in(top["title"]) or [top["title"]])[0]
     for j in [many.submit(netease, n), many.submit(kugou, n), many.submit(netease, n + " 原唱"), many.submit(kugou, n + " 原唱")]:
         add(j.result())
@@ -597,7 +600,10 @@ def origin(title, artist, sec=0, file="", voice="", key=""):
         return named
 
     good = [m for m in clear if fits(m)]
-    if good:
+    named = core(best["title"]) in {core(n) for n in names_in(title)}
+    lined = named_after(title, lyric)
+    # two windows of eight are thin: they count beside a name that fits, or beside another listener
+    if good and (named or lined or sum(m["n"] for m in good) >= 3):
         ways += 1
         how.append("sound: " + "; ".join(f"{m['at']} {m['n']}/{m['of']} {m['title']} / {m['artist']}" + (f" ({m['back']})" if m["back"] else "") for m in good[:3]))
     elif clear:
@@ -615,9 +621,17 @@ def origin(title, artist, sec=0, file="", voice="", key=""):
         ways += 1
         line = line or sung(own, lyric)
         how.append("its QQ Music page: " + " and ".join(([f"{page:.0%} of its lyric is this song's"] if page >= 0.35 else []) + ([f"written by {', '.join(both[:3])}, as this song"] if both else [])))
-    if core(best["title"]) in {core(n) for n in names_in(title)}:
+    # NetEase keeps its own pages: the clip's one there is a second book that can say the same
+    for c in kin + netease(f"{title} {re.split(r'[/、,&\s]', artist.strip())[0]}"):
+        if c["at"] == "netease" and c["id"] != best["id"] and same_who(c["artist"], artist) and core(c["title"]) == core(title) and (not sec or abs(c["sec"] - sec) <= 3):
+            of = c["of"] and core(c["of"]["title"]) == core(best["title"]) and same_who(c["of"]["artist"], best["artist"])
+            his = share(sheet(c), lyric)
+            if of or his >= 0.35:
+                ways += 1
+                how.append("its NetEase page: " + ("names this song as its original" if of else f"{his:.0%} of its lyric is this song's"))
+                break
+    if named:
         how.append("name: the clip's own name without the edit's words")
-    lined = named_after(title, lyric)
     if lined:
         how.append("name: the clip is named after a line of its lyric")
     first = sorted({c["at"] for c in kin if c["first"] and same_who(c["artist"], best["artist"])})
@@ -625,7 +639,7 @@ def origin(title, artist, sec=0, file="", voice="", key=""):
         first.append("a cover's credit")
     how.append(("first recording: " + " and ".join(first) + " say so") if first else "first recording: no catalog says whose it is")
     out = dict(title=re.sub(r"\s+", " ", best["title"]).strip(), artist=best["artist"].replace("、", "/"), sec=best["sec"], line=line, how=how, ways=ways)
-    out["sure"] = round((0.4, 0.8, 0.95, 0.98)[ways] * (1 if first else 0.8), 2)
+    out["sure"] = round((0.3, 0.8, 0.95, 0.98, 0.99)[ways] * (1 if first else 0.8), 2)
     if same_who(best["artist"], artist) and not edited and core(best["title"]) == core(title):
         out["same"] = True
     if page >= 0.35 and much < 0.03 and len(tokens(text)) > 40 and not good:
@@ -695,7 +709,7 @@ def library(root):
             (ex if paths(s["key"])[0] else ex2).submit(one, s)
     now = json.load(open(out))
     n = Counter(r["ways"] for r in now.values())
-    print(json.dumps({"songs": len(now), "two ways or more": n[2] + n[3], "one": n[1], "none": n[0], "file": out}))
+    print(json.dumps({"songs": len(now), "two ways or more": n[2] + n[3] + n[4], "one": n[1], "none": n[0], "file": out}))
 
 
 if a.library:
