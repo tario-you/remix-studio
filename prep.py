@@ -19,6 +19,22 @@ def say(m):
     print(m, flush=True)
 
 
+def finish():
+    if not os.environ.get("ECHO_LATER"):  # the slowest step; the studio does it once the song is on the page
+        say("Taking the echo out of the voice")
+        subprocess.run(
+            ["uv", "run", "-q", os.path.join(os.path.dirname(os.path.abspath(__file__)), "dry.py"), out]
+        )  # if this fails the voice just keeps its echo
+    say("Reading the notes")
+    subprocess.run(
+        ["uv", "run", "-q", os.path.join(os.path.dirname(os.path.abspath(__file__)), "notes.py"), out]
+    )  # if this fails the parts stay recordings
+    say("Done")
+
+
+if os.path.exists(f"{out}/song.json"):  # stopped after the layers were done last time
+    finish()
+    sys.exit()
 wav = f"{out}/src.wav"
 if not os.path.exists(wav):
     say("Reading the song")
@@ -267,13 +283,4 @@ json.dump(
 )
 for f in ["src"] + STEMS:
     os.remove(f"{out}/{f}.wav")
-if not os.environ.get("ECHO_LATER"):  # the slowest step; the studio does it once the song is on the page
-    say("Taking the echo out of the voice")
-    subprocess.run(
-        ["uv", "run", "-q", os.path.join(os.path.dirname(os.path.abspath(__file__)), "dry.py"), out]
-    )  # if this fails the voice just keeps its echo
-say("Reading the notes")
-subprocess.run(
-    ["uv", "run", "-q", os.path.join(os.path.dirname(os.path.abspath(__file__)), "notes.py"), out]
-)  # if this fails the parts stay recordings
-say("Done")
+finish()
