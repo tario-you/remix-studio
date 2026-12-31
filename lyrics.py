@@ -237,6 +237,25 @@ def song(key, heard, sheets, index):
     at, part, plain = np.array([x[:2] for x in w], float), [x[3] for x in w], [x[4] for x in w]
     c, free, out, used = coded(plain), np.ones(len(w), bool), [], []
     end = max(p["b"] for p in heard)
+    # the songs known to be in a medley, each in its own stretch: its lines where they were laid by hand, else a few words are enough
+    own = []
+    for x in read(f"{S}{key}/stems.json", {}).get("songs", []):
+        if x.get("lines"):
+            own.append(dict(title=x["title"], artist=x["artist"]))
+            for l in x["lines"]:
+                free[(at[:, 1] > l["a"]) & (at[:, 0] < l["b"])] = False
+                out.append((l["a"], l["b"], l["t"], 0))
+            continue
+        here = free & np.any([(at[:, 0] >= a - 1) & (at[:, 1] <= b + 1) for a, b in x["at"]], axis=0)
+        name = "".join(words(x["title"]))
+        tries = [(placed([t for _, t in s["lines"]], c, at, here), i) for i, s in enumerate(sheets) if name and "".join(words(re.sub(r"[(（\[【].*", "", s["title"]))) == name and i not in used]
+        (hits, v), i = max(tries, key=lambda x: x[0][1], default=(([], 0), 0))
+        if v < 2.5:
+            continue
+        used.append(i)
+        for b, a, _, t in hits:
+            free[a:b] = False
+            out.append((float(at[a, 0]), float(at[b - 1, 1]), t, 0))
     for _ in range(6):  # a medley has a sheet for each of its songs
         n = collections.Counter()
         for i, g in enumerate(trios(plain)):
@@ -265,7 +284,7 @@ def song(key, heard, sheets, index):
     for a, b, t, h in sorted(out):
         s, p = simple(t), " ".join(sound(x)[0] for x in words(t))
         lines.append({"a": round(a, 2), "b": round(b, 2), "t": t, **({"s": s} if s != t else {}), "p": p, **({"h": 1} if h else {})})
-    return dict(lines=lines, sheets=[dict(title=sheets[i]["title"], artist=sheets[i]["artist"]) for i in used], sung=len(w), known=known)
+    return dict(lines=lines, sheets=own + [dict(title=sheets[i]["title"], artist=sheets[i]["artist"]) for i in used], sung=len(w), known=known)
 
 
 def called(key):
@@ -306,7 +325,7 @@ def ask(todo):
             add(s["trackName"], s["artistName"], s.get("syncedLyrics") or s.get("plainLyrics"))
 
     for key, r in todo:
-        names = [f"{t} {a}".strip() for t, a in called(key)[:5]]
+        names = [f"{t} {a}".strip() for t, a in called(key)[:9]]
         l = [x["t"] for x in r["lines"] if x.get("h")]
         l = sorted({" ".join(l[i : i + 2]) for i in range(len(l))}, key=lambda t: -min(len(words(t)), 14))[:3]
         han = lambda t: re.search(f"[{HAN}]", t)
