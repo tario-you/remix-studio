@@ -89,7 +89,8 @@ def grams(t, n=4):
 def share(heard, sheet):
     """How much of what is heard is in the sheet: 0 to 1."""
     h, s = grams(tokens(heard)), grams(tokens(sheet))
-    return len(h & s) / len(h) if h and s else 0.0
+    # a line or two is a notice or a sample, not a lyric: "instrumental, please enjoy" is on thousands of pages
+    return len(h & s) / len(h) if len(h) >= 12 and len(s) >= 20 else 0.0
 
 
 def named_after(title, sheet):
@@ -201,7 +202,7 @@ def lrclib(q):
 def words_of(t):
     """The sung lines of a lyric sheet: no times, no credits, no notices."""
     l = [re.sub(r"\[[^\]]*\]", "", l).strip() for l in html.unescape(t).split("\n")]
-    return "\n".join(x for x in l if x and not re.search(r"^.{0,14}[:：]|未经|著作权|许可|QQ音乐|酷狗|纯音乐，请|没有填词|^[^\n]{1,60} - [^\n]{1,60}$", x))
+    return "\n".join(x for x in l if x and not re.search(r"^.{0,14}[:：]|未经|著作权|许可|QQ音乐|酷狗|纯音乐|没有填词|无歌词|正版授权|版权|^【.*】$|^[^\n]{1,60} - [^\n]{1,60}$", x))
 
 
 def writers(t):
@@ -493,7 +494,7 @@ def find(heard, marks, title, artist, sec):
     add = lambda l: [got.setdefault((c["at"], c["id"]), c) for c in l]
     for j in jobs:
         add(j.result())
-    if not got:
+    if not got or not any(core(c["title"]) for c in got.values()):
         return None, 0, []
     # which song: the words decide; one or two lyrics are read for each name that came up
     byname = {}
@@ -513,6 +514,8 @@ def find(heard, marks, title, artist, sec):
             if max((c["share"] for c in look), default=0) >= 0.3:
                 break
     if text:
+        if not look:
+            return None, 0, []
         top = max(look, key=lambda c: (c["share"] + 0.02 * trust(c)))
         most = top["share"]
     else:
@@ -533,7 +536,7 @@ def find(heard, marks, title, artist, sec):
         add(netease(f"{top['of']['title']} {top['of']['artist']}"))
     own = sheet(top)
     kin = [c for c in got.values() if core(c["title"]) == core(top["title"]) or (c.get("share", 0) > 0.7 * most > 0.1)]
-    kin = sorted(kin, key=lambda c: -trust(c))[:8]
+    kin = [top] + [c for c in sorted(kin, key=lambda c: -trust(c)) if c is not top][:7]
     list(many.map(sheet, kin))
     for c in kin:
         c["share"] = share(text, c["lyric"]) if text else 0
@@ -567,7 +570,7 @@ def origin(title, artist, sec=0, file="", voice="", key=""):
     """The sound and the clip's own pages first. Only a song these two do not settle has its words written down."""
     marks, heard = [], []
     own, by = qq(title, artist)
-    if len(tokens(own)) < 12:
+    if len(grams(tokens(own))) < 12:
         own = ""
     if file:
         marks = listen(file, key)
@@ -625,6 +628,8 @@ def judge(title, artist, sec, marks, heard, own, by):
     elif text:
         how.append(f"words: only {much:.0%} of what is sung is in its lyric")
     page, both = share(own, lyric), sorted(set(by) & (set(best.get("by") or []) | {w for w in who(best["artist"])}))
+    if same_who(best["artist"], artist) and not (named or lined):  # another track of the same uploader, with the same notice under it
+        page, both = 0, []
     if page >= 0.35 or (both and core(best["title"]) in {core(n) for n in names_in(title)}):
         ways += 1
         line = line or sung(own, lyric)
@@ -663,7 +668,7 @@ def judge(title, artist, sec, marks, heard, own, by):
         out["audio"] = "the audio here is another song"
     out["ids"] = {c["at"]: c["id"] for c in reversed(kin) if same_who(c["artist"], best["artist"]) and abs(c["sec"] - best["sec"]) <= 3 and c["at"] != "lrclib"}
     if not ways:  # a name alone proves nothing: it is only a place to look
-        own_name = core(best["title"]) == core(title) and len(tokens(core(title))) >= 3
+        own_name = core(best["title"]) == core(title) and (len(tokens(core(title))) >= 3 or len(core(title)) >= 9)
         maybe = {k: out[k] for k in ("title", "artist", "sec")} if lined or own_name else None
         return dict(error="Not proven", **({"maybe": maybe, "sure": 0.5 if lined else 0.3} if maybe else {"sure": 0}), ways=0, how=how, heard=" ".join(heard)[:200])
     # a mix of two songs: what is left over is looked for once more
