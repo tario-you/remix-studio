@@ -743,7 +743,7 @@ def parts(out, best, kin, hits, pieces, timed, artist, card):
     for x in got:
         if x["sure"] < 0.75:
             x["uncertain"] = True
-    return got
+    return got[:1] + sorted(got[1:], key=lambda x: x["from"] if x["from"] is not None else 1e9)  # the main song, then in order
 
 
 def recording(c):
