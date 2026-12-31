@@ -6,7 +6,7 @@
 find.py --title T --artist A [--sec OFFICIAL_LENGTH] --out FILE_WITHOUT_EXTENSION
 The last line printed is JSON: {"file","url","name","by","sec"} or {"error"}."""
 
-import argparse, ast, html, json, re, subprocess, sys, unicodedata
+import argparse, ast, fcntl, html, json, os, re, subprocess, sys, time, unicodedata
 from urllib.parse import urlencode
 from yt_dlp import YoutubeDL
 
@@ -56,7 +56,17 @@ got, why = [], ""  # why: the last thing that went wrong; a pause asked for stay
 quiet = dict(quiet=True, no_warnings=True, noprogress=True, socket_timeout=20, retries=2, extract_flat=True, ignoreerrors=True)
 
 
+def pace(every=4):
+    """However many songs are looked for at once, Bilibili's search is asked once in four seconds."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(a.out)), "bilibili.last"), "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        time.sleep(min(every, max(0, os.path.getmtime(f.name) + every - time.time())) if f.tell() else 0)
+        f.write(".")
+        f.flush()
+
+
 def bilibili(q):
+    pace()
     with YoutubeDL(quiet) as y:
         from yt_dlp.networking import Request
 

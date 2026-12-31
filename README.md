@@ -63,7 +63,7 @@ Then you change what you want and press **Export MP4**. The video is the studio 
 
 ## Songs
 
-**Songs** opens the library. The studio finds and downloads every song on your lists by itself, one at a time, so there is nothing to fetch. Press **Remix** and it splits the song into layers and opens it: a few minutes the first time, at once after that. When a DJ's edit is nowhere, you get another version, and the row says so. You can also add a file of your own.
+**Songs** opens the library. The studio finds and downloads every song on your lists by itself, a few at a time, so there is nothing to fetch. Press **Remix** and it splits the song into layers and opens it: a few minutes the first time, at once after that. When a DJ's edit is nowhere, you get another version, and the row says so. You can also add a file of your own.
 
 The lists are yours to fill, in `songs/_library/lists.json`:
 
