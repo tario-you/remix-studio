@@ -39,10 +39,10 @@ note = lambda *x: print(*x, file=sys.stderr, flush=True)
 low = lambda s: unicodedata.normalize("NFKC", s or "").lower()
 flat = lambda s: re.sub(r"[\W_]+", "", low(s))
 # what an edit adds to a song's name
-EDIT = (
-    r"(?:dj|mc)?[ ·.]*[^\s()|,，]{0,6}?(?:氛围|旋律|降调|降速|加速|慢速|变速|混搭|混音|慢摇|动感|高燃|女声|男声|女版|男版|纯享|温柔|破碎|失速|卡点|进行曲|硬曲|节奏|说唱|抒情|伤感|热播|抖音|完整|现场|伴奏|乐器|笛子|尾奏|沈念|小八|心动|弹鼓|鼓)+[^\s()|,，]{0,4}?(?:版|dj|remix|混音)?"
-    r"|(?:dj)?[ ]*[\d.]+x[^\s()|,，]*|dj[^\s()|,，]{0,6}版|[^\s()|,，]{0,5}摇(?:版|dj)?(?=$|[\s()])|版本|(?<![a-z])(?:explicit|remix(?:ed)?|mix|edit|slowed|sped(?: up| ver\w*)?|reverb|version|ver|live|cover|bootleg|flip|prod[. ][^()]*|feat[. ][^()]*|ft[. ].*|mashup|instrumental|dj\w*)(?![a-z])"
-)
+WORDS = r"(?:氛围|旋律|降调|降速|加速|慢速|变速|混搭|混音|慢摇|动感|高燃|女声|男声|女版|男版|纯享|温柔|破碎|失速|卡点|进行曲|硬曲|节奏|说唱|抒情|伤感|热播|抖音|完整|现场|伴奏|乐器|笛子|尾奏|小八|心动|弹鼓|鼓)+[^\s()|,，]{0,4}?(?:版|dj|remix|混音)?"
+LATIN = r"(?<![a-z])(?:(?:single|reset|radio|extended|original|club) (?:version|ver|mix|edit)|explicit|remix(?:ed)?|mix|edit|slowed|sped(?: up| ver\w*)?|reverb|version|ver|live|cover|bootleg|flip|prod[. ][^()]*|feat[. ][^()]*|ft[. ].*|mashup|instrumental|dj[a-z0-9]*)(?![a-z])"
+OUT = rf"(?:dj)?{WORDS}|(?:dj)?[ ]*[\d.]+x(?![a-z])|dj[^\s()|,，]{{0,6}}版|dj(?=$|\s)|版本|{LATIN}"
+IN = rf"(?:dj|mc)?[ ·.]*[^\s()|,，]{{0,6}}?{WORDS}|(?:dj)?[ ]*[\d.]+x[^\s()|,，]*|dj[^\s()|,，]{{0,6}}版|^[^\s()|,，]{{0,6}}版$|[^\s()|,，]{{0,5}}摇(?:版|dj)?$|dj$|版本|{LATIN}"  # in brackets the words before it belong to the edit too
 EDITED = r"(?<![a-z])(?:dj|remix|mix|slowed|sped|nightcore|reverb|cover|live|instrumental|beat|bootleg|flip|edit)(?![a-z])|dj|\d\.\d+x|版|伴奏|慢摇|旋律|翻唱|翻自|现场|串烧|混音|进行曲|纯音乐|片段|铃声|合唱|钢琴|吉他|教学"
 
 
@@ -50,11 +50,16 @@ def names_in(title):
     """The names a title may hold, the likeliest first: outside its brackets, then inside, edit words taken off."""
     t = low(title).replace("（", "(").replace("）", ")").replace("【", "(").replace("】", ")").replace("[", "(").replace("]", ")")
     out = []
-    for p in [re.sub(r"\([^)]*\)?", " ", t)] + re.findall(r"\(([^)]*)\)?", t):
+    for cut, p in [(OUT, re.sub(r"\([^)]*\)?", " ", t))] + [(IN, x) for x in re.findall(r"\(([^)]*)\)?", t)]:
         for q in [p] + re.split(r"[|/]|\s\+\s|＋|\+|(?<=[\u4e00-\u9fff])x(?=[\u4e00-\u9fff])", p):
-            q = re.sub(r"\s+", " ", re.sub(EDIT, " ", q)).strip(" -·.~|,，")
-            if len(flat(q)) >= (2 if re.search(r"[^\x00-\x7f]", q) else 3) and flat(q) not in map(flat, out):
+            q = re.sub(r"\s+", " ", re.sub(cut, " ", q)).strip(" -·.~|,，")
+            han = bool(re.search(r"[^\x00-\x7f]", q))
+            if cut is IN and re.search(r"dj|remix", p) and len(flat(q)) < 5:
+                continue  # whose edit it is, not what it is of
+            if len(flat(q)) >= (1 if han and cut is OUT else 2 if han else 3) and flat(q) not in map(flat, out):
                 out.append(q)
+        if cut is OUT and len(l := re.sub(cut, " ", p).split()) >= 3 and all(re.fullmatch(r"[\u4e00-\u9fff]{2,6}", x) for x in l):
+            out += l  # three songs in a row
     return out
 
 
@@ -662,14 +667,22 @@ def judge(title, artist, sec, marks, heard, own, by):
     how.append(("first recording: " + " and ".join(first) + " say so") if first else "first recording: no catalog says whose it is")
     out = dict(title=re.sub(r"\s+", " ", best["title"]).strip(), artist=best["artist"].replace("、", "/"), sec=best["sec"], line=line, how=how, ways=ways)
     out["sure"] = round((0.3, 0.8, 0.95, 0.98, 0.99)[min(ways, 4)] * (1 if first else 0.8), 2)
-    if same_who(best["artist"], artist) and not edited and core(best["title"]) == core(title):
+    if same_who(best["artist"], artist) and core(best["title"]) == core(title):
         out["same"] = True
+        if edited and not best["first"]:  # the search came back to the edit itself, which is no original
+            ways = 0
     if page >= 0.35 and much < 0.03 and len(tokens(text)) > 40 and not good:
         out["audio"] = "the audio here is another song"
     out["ids"] = {c["at"]: c["id"] for c in reversed(kin) if same_who(c["artist"], best["artist"]) and abs(c["sec"] - best["sec"]) <= 3 and c["at"] != "lrclib"}
+    others = {}  # 年轮 has two: the one who wrote it and the one it was written for
+    for c in kin:
+        if c["first"] and not same_who(c["artist"], best["artist"]) and not re.search(EDITED, low(c["title"])):
+            others.setdefault(flat(c["artist"]), {k: c[k] for k in ("title", "artist", "sec")})
+    if others:
+        out["others"] = list(others.values())[:3]
     if not ways:  # a name alone proves nothing: it is only a place to look
-        own_name = core(best["title"]) == core(title) and (len(tokens(core(title))) >= 3 or len(core(title)) >= 9)
-        maybe = {k: out[k] for k in ("title", "artist", "sec")} if lined or own_name else None
+        own_name = not out.get("same") and core(best["title"]) == core(title) and (len(tokens(core(title))) >= 3 or len(core(title)) >= 9)
+        maybe = {k: out[k] for k in ("title", "artist", "sec")} if own_name or (lined and not out.get("same")) else None
         return dict(error="Not proven", **({"maybe": maybe, "sure": 0.5 if lined else 0.3} if maybe else {"sure": 0}), ways=0, how=how, heard=" ".join(heard)[:200])
     # a mix of two songs: what is left over is looked for once more
     if text and much < 0.6 and ways:
