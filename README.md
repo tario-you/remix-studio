@@ -79,7 +79,7 @@ The lists are yours to fill, in `songs/_library/lists.json`:
 
 - `key` is any short name of letters and numbers, one per song.
 - `sec` is the official length. It is optional, and helps the finder skip live versions and covers.
-- `find.py` looks on Bilibili first, then YouTube. Songs belong to the people who made them, so none come with this repo.
+- `find.py` looks on Bilibili first, then SoundCloud and YouTube. Songs belong to the people who made them, so none come with this repo.
 
 ## DJ clips
 

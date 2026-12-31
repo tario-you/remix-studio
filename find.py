@@ -26,7 +26,7 @@ asked = set(re.findall(OTHER, low(a.title)))
 
 def score(e):
     t, by, n = low(e.get("title")), low(e.get("channel") or e.get("uploader")), e.get("duration") or 0
-    if not n or n > 900:
+    if n < 45 or n > 900:  # a half minute is a preview
         return None
     s = 0.0
     s += 4 if bare and bare in flat(t) else -4
@@ -62,8 +62,13 @@ def youtube(q):
         yield from (y.extract_info(f"ytsearch12:{q}", download=False) or {}).get("entries") or []
 
 
+def soundcloud(q):
+    with YoutubeDL(quiet) as y:
+        yield from (y.extract_info(f"scsearch12:{q}", download=False) or {}).get("entries") or []
+
+
 both = [f"{a.title} {a.artist}", f"{a.artist} {re.sub(r"^(the|a|an) ", "", a.title, flags=re.I)} 无损"]
-for name, where, ask in (("Bilibili", bilibili, both[:1]), ("Bilibili", bilibili, both[1:]), ("YouTube", youtube, both[:1])):
+for name, where, ask in (("Bilibili", bilibili, both[:1]), ("Bilibili", bilibili, both[1:]), ("SoundCloud", soundcloud, both[:1]), ("YouTube", youtube, both[:1])):
     print(f"Looking on {name}", file=sys.stderr, flush=True)
     try:
         for i, e in enumerate(x for q in ask for x in where(q)):
