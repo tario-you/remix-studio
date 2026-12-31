@@ -208,6 +208,7 @@ def writers(t):
     """Who wrote the words and the tune, as the sheet credits them."""
     out = set()
     for l in re.findall(r"(?:^|\])\s*(?:原?作?[词曲詞]|词曲|作词作曲|lyrics by|composed by|written by|原唱)\s*(?:/\s*[词曲])?\s*[:：]\s*(.+)", html.unescape(t), re.M | re.I):
+        l = re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])|\s+(?=[A-Za-z][\w.]*\s*$)", "/", l) if re.search(r"[\u4e00-\u9fff]", l) else l
         out |= {w for w in who(l) if 1 < len(w) < 30 and w not in ("佚名", "网络", "未知")}
     return sorted(out)
 
@@ -538,6 +539,7 @@ def find(heard, marks, title, artist, sec):
     kin = [c for c in kin if c is top or c["like"] > 0.35 or (not c["lyric"] and core(c["title"]) == core(top["title"]) and not own)]
     votes = Counter(core(c["of"]["title"]) + "|" + flat(c["of"]["artist"]) for c in kin if c["of"])
     firsts = Counter(w for c in kin if c["first"] for w in set(who(c["artist"])))
+    wrote = {w for c in kin for w in c.get("by") or []}
     days = sorted(c["day"] for c in kin if c.get("day"))
     whens = sorted(c["when"] for c in kin if c["when"] and (not text or c["share"] > 0.85 * most))
 
@@ -549,8 +551,8 @@ def find(heard, marks, title, artist, sec):
             s += 1.5
         if re.search(r"20[12]\d", c["title"]):  # a later year's cut
             s -= 1.5
-        if any(w in (c.get("by") or []) for w in who(c["artist"])):  # sung by who wrote it
-            s += 1
+        if any(w in wrote for w in who(c["artist"])):  # sung by who wrote it
+            s += 2
         if c.get("day") and days and c["day"] == days[0]:
             s += 0.7
         return s
