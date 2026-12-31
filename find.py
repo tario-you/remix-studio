@@ -16,7 +16,10 @@ for k in ("title", "artist", "out"):
 ap.add_argument("--sec", type=float, default=0)
 a = ap.parse_args()
 # other people's versions; skipped unless the title asked for names one
-OTHER = r"live|现场|現場|演唱会|演唱會|cover|翻唱|翻自|karaoke|卡拉|ktv|伴奏|instrumental|纯音乐|reaction|tutorial|教学|教程|lesson|guitar|piano|钢琴|吉他|\bdj\b|dj版|remix|慢摇|slowed|sped|加速|降调|0\.8x|nightcore|8d|1 hour|一小时|循环|合集|playlist|串烧|mashup|女声|男声|女版|男版|童声|\bai\b|铃声|片段|teaser|预告|合唱|choir|音乐会|concert|acoustic|练习室|舞蹈|tabs?\b|playalong"
+OTHER = (
+    r"现场|現場|演唱会|演唱會|音乐会|翻唱|翻自|卡拉|伴奏|纯音乐|教学|教程|钢琴|吉他|dj版|慢摇|加速|降调|0\.8x|一小时|循环|合集|串烧|女声|男声|女版|男版|童声|铃声|片段|预告|合唱|练习室|舞蹈"
+    r"|(?<![a-z])(?:live|cover|karaoke|ktv|instrumental|reaction|tutorial|lesson|guitar|piano|dj|remix|slowed|sped|nightcore|8d|1 hour|playlist|mashup|ai|teaser|choir|concert|acoustic|tabs?|playalong)(?![a-z])"
+)
 low = lambda s: unicodedata.normalize("NFKC", s or "").lower()
 flat = lambda s: re.sub(r"[\W_]+", "", low(s))
 bare = flat(re.sub(r"[(（\[【].*?[)）\]】]", "", a.title)) or flat(a.title)
@@ -31,7 +34,7 @@ def score(e):
     s = 0.0
     s += 4 if bare and bare in flat(t) else -4
     s += 3 if any(x in flat(t) + flat(by) for x in names) else -1
-    s -= 4 * len(set(re.findall(OTHER, t)) - asked)
+    s -= 8 * len(set(re.findall(OTHER, t)) - asked)
     s += 2 * len(asked & set(re.findall(OTHER, t)))
     if a.sec:
         d = abs(n - a.sec)
@@ -67,8 +70,21 @@ def soundcloud(q):
         yield from (y.extract_info(f"scsearch12:{q}", download=False) or {}).get("entries") or []
 
 
+def netease(q):
+    # its public player link plays the songs it gives away; the rest answer with a page, and are left alone
+    from yt_dlp.networking import Request
+
+    h = {"Referer": "https://music.163.com/"}
+    with YoutubeDL(quiet) as y:
+        r = json.load(y.urlopen(Request("https://music.163.com/api/search/get?" + urlencode(dict(s=q, type=1, limit=10)), headers=h)))
+        l = [dict(title=x["name"], channel="/".join(n["name"] for n in x["artists"]), duration=round(x["duration"] / 1000), url=f"https://music.163.com/song/media/outer/url?id={x['id']}.mp3") for x in (r.get("result") or {}).get("songs") or []]
+        for e in sorted(l, key=lambda e: abs(e["duration"] - a.sec))[:3]:
+            if y.urlopen(Request(e["url"], headers=h)).headers.get("content-type", "").startswith("audio"):
+                yield e
+
+
 both = [f"{a.title} {a.artist}", f"{a.artist} {re.sub(r"^(the|a|an) ", "", a.title, flags=re.I)} 无损"]
-for name, where, ask in (("Bilibili", bilibili, both[:1]), ("Bilibili", bilibili, both[1:]), ("SoundCloud", soundcloud, both[:1]), ("YouTube", youtube, both[:1])):
+for name, where, ask in (("Bilibili", bilibili, both[:1]), ("Bilibili", bilibili, both[1:]), ("SoundCloud", soundcloud, both[:1]), ("NetEase", netease, both[:1]), ("YouTube", youtube, both[:1])):
     print(f"Looking on {name}", file=sys.stderr, flush=True)
     try:
         for i, e in enumerate(x for q in ask for x in where(q)):
@@ -89,7 +105,7 @@ for s, url, e in got[:20]:
     try:
         with YoutubeDL({**quiet, "extract_flat": False, "ignoreerrors": False, "noplaylist": True, "format": "bestaudio/best", "outtmpl": a.out + ".%(ext)s", "overwrites": True}) as y:
             r = y.extract_info(url, download=True)
-            print(json.dumps(dict(file=y.prepare_filename(r), url=r.get("webpage_url") or url, name=r.get("title"), by=r.get("channel") or r.get("uploader"), sec=r.get("duration"), sure=round(s, 1)), ensure_ascii=False))
+            print(json.dumps(dict(file=y.prepare_filename(r), url=r.get("webpage_url") or url, name=e.get("title"), by=e.get("channel") or e.get("uploader") or r.get("uploader"), sec=r.get("duration") or e.get("duration"), sure=round(s, 1)), ensure_ascii=False))
             sys.exit(0)
     except Exception as x:
         why = str(x)
