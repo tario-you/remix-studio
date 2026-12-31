@@ -26,38 +26,12 @@
         touch-action: none;
         outline: none;
       }
-      #menu,
       #tip,
       #note {
         position: fixed;
         background: #323c43;
         border-radius: 6px;
         box-shadow: 0 8px 28px #0009;
-      }
-      #menu {
-        display: none;
-        padding: 5px;
-        min-width: 210px;
-        top: 42px;
-        right: 120px;
-        z-index: 3;
-      }
-      #menu button {
-        display: block;
-        width: 100%;
-        text-align: left;
-        background: none;
-        border: 0;
-        color: inherit;
-        font: inherit;
-        padding: 8px 10px;
-        border-radius: 4px;
-        cursor: pointer;
-      }
-      #menu button:hover,
-      #menu button:focus-visible {
-        background: #47535b;
-        outline: none;
       }
       #tip {
         pointer-events: none;
@@ -95,26 +69,26 @@
       #sounds h2:first-child {
         margin-top: 0;
       }
-      #sounds p {
+      :is(#sounds, #library) p {
         margin: 2px 0 0;
         color: #a3b0b8;
         line-height: 1.35;
         font-size: 12px;
       }
-      #sounds .sides,
-      #sounds .kinds {
+      :is(#sounds, #library) .sides,
+      :is(#sounds, #library) .kinds {
         display: flex;
         flex-wrap: wrap;
         gap: 4px;
       }
-      #sounds .sides {
+      :is(#sounds, #library) .sides {
         margin-bottom: 14px;
         background: #1b2227;
         border-radius: 7px;
         padding: 3px;
       }
-      #sounds .sides button,
-      #sounds .kinds button {
+      :is(#sounds, #library) .sides button,
+      :is(#sounds, #library) .kinds button {
         border: 0;
         border-radius: 5px;
         font: inherit;
@@ -123,22 +97,22 @@
         cursor: pointer;
         padding: 7px 10px;
       }
-      #sounds .sides button {
+      :is(#sounds, #library) .sides button {
         flex: 1 auto;
         padding: 7px 6px;
         font-weight: 650;
       }
-      #sounds .kinds button {
+      :is(#sounds, #library) .kinds button {
         background: #37424a;
         padding: 5px 9px;
         font-size: 12px;
       }
-      #sounds .sides button.on,
-      #sounds .kinds button.on {
+      :is(#sounds, #library) .sides button.on,
+      :is(#sounds, #library) .kinds button.on {
         background: #ff9d3c;
         color: #161b1f;
       }
-      #sounds .find {
+      :is(#sounds, #library) .find {
         width: 100%;
         box-sizing: border-box;
         margin-bottom: 8px;
@@ -148,6 +122,46 @@
         background: #161b1f;
         color: inherit;
         font: inherit;
+      }
+      #library {
+        position: fixed;
+        inset: 50px max(20px, 50vw - 390px) 20px;
+        background: #262e34;
+        border-radius: 8px;
+        box-shadow: 0 12px 60px #000c;
+        padding: 14px;
+        box-sizing: border-box;
+        z-index: 3;
+        display: flex;
+        flex-direction: column;
+      }
+      #library[hidden] {
+        display: none;
+      }
+      #library .top {
+        display: flex;
+        gap: 8px;
+      }
+      #library .top button {
+        height: 33px;
+      }
+      #library .rows {
+        flex: 1;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding: 0 6px;
+      }
+      #library .rank {
+        width: 24px;
+        text-align: right;
+        color: #a3b0b8;
+        font-weight: 600;
+      }
+      #library .of {
+        color: #ff9d3c;
+      }
+      #library .bad {
+        color: #ff8a7a;
       }
       #shots .r,
       #keyrows .r {
@@ -258,7 +272,7 @@
       #beatrows .steps i.lo {
         background: #8f9bff;
       }
-      #sounds .r {
+      :is(#sounds, #library) .r {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
@@ -268,14 +282,14 @@
         border-bottom: 1px solid #1c2328;
         border-radius: 4px;
       }
-      #sounds .r.on {
+      :is(#sounds, #library) .r.on {
         background: #3a3327;
       }
-      #sounds .t {
+      :is(#sounds, #library) .t {
         flex: 1;
         min-width: 130px;
       }
-      #sounds b {
+      :is(#sounds, #library) b {
         font-size: 13.5px;
       }
       #sounds .adj .st {
@@ -301,7 +315,7 @@
         flex-direction: column;
         gap: 4px;
       }
-      #sounds button {
+      :is(#sounds, #library) button {
         font:
           600 12px -apple-system,
           system-ui,
@@ -325,12 +339,12 @@
         width: 16px;
         font-size: 10px;
       }
-      #sounds button.on {
+      :is(#sounds, #library) button.on {
         background: #ff9d3c;
         color: #1a1205;
       }
-      #sounds button:focus-visible,
-      #sounds input:focus-visible {
+      :is(#sounds, #library) button:focus-visible,
+      :is(#sounds, #library) input:focus-visible {
         outline: 2px solid #ffd0a0;
         outline-offset: 2px;
       }
@@ -394,7 +408,7 @@
   </head>
   <body>
     <canvas id="c" tabindex="0" role="application" aria-label="Remix studio. Space plays or pauses."></canvas>
-    <div id="menu" role="menu"></div>
+    <section id="library" aria-label="Songs" hidden></section>
     <div id="tip"></div>
     <div id="note" role="status"></div>
     <aside id="sounds" aria-label="Sounds"></aside>

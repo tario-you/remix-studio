@@ -23,10 +23,10 @@ wav = f"{out}/src.wav"
 if not os.path.exists(wav):
     say("Reading the song")
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", src, "-map", "0:a:0", "-ar", str(SR), "-ac", "2", wav], check=True)
-mix = sf.read(wav, dtype="float32", always_2d=True)[0].T
-dur = mix.shape[1] / SR
+dur = sf.info(wav).duration
 
-if not all(os.path.exists(f"{out}/{s}.wav") for s in STEMS):
+
+def split():
     say("Splitting into stems")
     import torch
 
@@ -35,6 +35,7 @@ if not all(os.path.exists(f"{out}/{s}.wav") for s in STEMS):
     from demucs.apply import apply_model
 
     dev = "mps" if torch.backends.mps.is_available() else "cpu"
+    mix = sf.read(wav, dtype="float32", always_2d=True)[0].T
     x = torch.tensor(mix)
     r = x.mean(0)
     m, s = r.mean(), r.std() + 1e-8
@@ -42,26 +43,38 @@ if not all(os.path.exists(f"{out}/{s}.wav") for s in STEMS):
     for n in ["htdemucs", "htdemucs_6s"]:
         M = get_model(n)
         y = apply_model(M, ((x - m) / s)[None], device=dev, shifts=1, overlap=0.25, split=True)[0] * s + m
-        R[n] = dict(zip(M.sources, y.cpu().numpy()))
-    a, b = R["htdemucs"], R["htdemucs_6s"]
-    st = dict(vocals=a["vocals"], drums=a["drums"], bass=a["bass"], guitar=b["guitar"], piano=b["piano"])
+        want = ("vocals", "drums", "bass") if n == "htdemucs" else ("guitar", "piano")
+        R.update({k: v.copy() for k, v in zip(M.sources, y.cpu().numpy()) if k in want})
+        del M, y
+        if dev == "mps":
+            torch.mps.empty_cache()
+    st = R
     st["other"] = mix - sum(st.values())
     for k, v in st.items():
-        sf.write(f"{out}/{k}.wav", v.T, SR, subtype="FLOAT")
-S = {k: sf.read(f"{out}/{k}.wav", dtype="float32", always_2d=True)[0].T for k in STEMS}
+        sf.write(f"{out}/{k}.part.wav", v.T, SR, subtype="FLOAT")
+        os.replace(f"{out}/{k}.part.wav", f"{out}/{k}.wav")
 
-say("Finding the beat")
-if os.path.exists(f"{out}/beats.json"):
-    B = json.load(open(f"{out}/beats.json"))
-else:
+
+def beat():
+    say("Finding the beat")
     import torch
 
     torch.set_num_threads(2)
     from beat_this.inference import File2Beats
 
     b, d = File2Beats(checkpoint_path="final0", device="mps" if torch.backends.mps.is_available() else "cpu", dbn=False)(wav)
-    B = dict(beats=[float(v) for v in b], down=[float(v) for v in d])
-    json.dump(B, open(f"{out}/beats.json", "w"))
+    json.dump(dict(beats=[float(v) for v in b], down=[float(v) for v in d]), open(f"{out}/beats.json", "w"))
+
+
+# the two models each run in a process of their own, which hands its memory back before the next step starts
+if len(sys.argv) > 4:
+    dict(split=split, beat=beat)[sys.argv[4]]()
+    sys.exit()
+for part, done in (("split", [f"{out}/{s}.wav" for s in STEMS]), ("beat", [f"{out}/beats.json"])):
+    if not all(map(os.path.exists, done)):
+        subprocess.run([sys.executable, os.path.abspath(__file__), src, out, title, part], check=True)
+S = {k: sf.read(f"{out}/{k}.wav", dtype="float32", always_2d=True)[0].T for k in STEMS}
+B = json.load(open(f"{out}/beats.json"))
 b, d = np.array(B["beats"]), np.array(B["down"])
 c = 60 / np.median(np.diff(b))
 best = None
@@ -193,7 +206,13 @@ while i < len(on):
 
 # one steady held vowel, the instrument behind the vocal chops
 vm = librosa.resample(v, orig_sr=SR, target_sr=16000)
-f0, _, _ = librosa.pyin(vm, fmin=110, fmax=700, sr=16000, frame_length=1024, hop_length=160)
+# twenty seconds at a time: the whole song at once takes gigabytes
+f0 = np.concatenate(
+    [
+        librosa.pyin(vm[i : i + 320000], fmin=110, fmax=700, sr=16000, frame_length=1024, hop_length=160)[0][:2000]
+        for i in range(0, len(vm) - 1600, 320000)
+    ]
+)
 mi = 69 + 12 * np.log2(f0 / 440)
 chop = None
 W = 42

@@ -31,7 +31,7 @@ const run = (cmd, a, on) =>
         on?.(String(d));
       });
     p.on('error', no);
-    p.on('close', (c) => (c === 0 ? ok(o) : no(new Error(o.slice(-600) || 'stopped early'))));
+    p.on('close', (c) => (c === 0 ? ok(o) : no(Object.assign(new Error(o.slice(-600) || 'stopped early'), { code: c }))));
   });
 const J = (r, v, c = 200) => {
   r.writeHead(c, { 'content-type': MIME.json, 'cache-control': 'no-store' });
@@ -144,6 +144,99 @@ async function importSong(q, r, u) {
     r.end(`ERR That file could not be read as a song\n`);
   }
 }
+// The library: songs/_library/lists.json names songs (hot ones, liked ones). Asked for, a song is found, downloaded and
+// split into layers, one at a time, out of sight in _library/work until it is whole.
+const LIB = path.join(SONGS, '_library'),
+  QUEUE = path.join(LIB, 'queue.json'),
+  read = (f, or) => {
+    try {
+      return JSON.parse(fs.readFileSync(f, 'utf8'));
+    } catch {
+      return or;
+    }
+  },
+  lib = { queue: read(QUEUE, []), now: null, bad: {}, tries: {} },
+  lists = () => read(path.join(LIB, 'lists.json'), []),
+  ready = () =>
+    fs
+      .readdirSync(SONGS)
+      .filter((s) => fs.existsSync(path.join(SONGS, s, 'song.json')))
+      .map((s) => ({ id: s, title: read(path.join(SONGS, s, 'song.json'), {}).title })),
+  keep = () => {
+    fs.mkdirSync(LIB, { recursive: true });
+    fs.writeFileSync(QUEUE, JSON.stringify(lib.queue));
+  };
+async function nextSong() {
+  if (lib.now || !lib.queue.length) return;
+  const key = lib.queue[0],
+    x = lists()
+      .flatMap((l) => l.songs)
+      .find((y) => y.key === key),
+    src = path.join(LIB, 'src'),
+    work = path.join(LIB, 'work', key),
+    step = (s) => (lib.now = { key, step: s, since: lib.now?.since || Date.now() });
+  step('Finding the song');
+  try {
+    if (!x) throw new Error('That song is not in the lists');
+    fs.mkdirSync(src, { recursive: true });
+    const card = path.join(src, `${key}.json`);
+    let got = read(card, null);
+    if (!got || !fs.existsSync(path.join(src, got.file))) {
+      const a = ['--title', x.title, '--artist', x.artist || '', '--sec', `${x.sec || 0}`, '--out', path.join(src, key)];
+      let o = '';
+      await run('uv', ['run', '-q', path.join(ROOT, 'find.py'), ...a], (s) => {
+        o += s;
+        if (/^Downloading/m.test(s)) step('Downloading');
+      }).catch((e) => {
+        throw new Error(o.match(/"error": "([^"]+)"/)?.[1] || 'The song could not be downloaded', { cause: e });
+      });
+      got = JSON.parse(o.split('\n').findLast((l) => l.startsWith('{')));
+      got.file = path.basename(got.file);
+      fs.writeFileSync(card, JSON.stringify(got));
+    }
+    step('Splitting into layers');
+    // stopped half way through the layers last time: start them again
+    if (!fs.existsSync(path.join(work, 'beats.json'))) fs.rmSync(work, { recursive: true, force: true });
+    await run(
+      'nice',
+      ['-n', '10', 'uv', 'run', '-q', path.join(ROOT, 'prep.py'), path.join(src, got.file), work, x.title],
+      (s) => {
+        const l = s.split('\n').findLast((y) => /^(Reading|Splitting|Finding|Drawing|Taking)/.test(y));
+        if (l) step(l.replace('stems', 'layers'));
+      },
+    );
+    fs.renameSync(work, path.join(SONGS, key));
+  } catch (e) {
+    // stopped from outside, as a computer short of memory does: it keeps its place and goes on later
+    if ([null, 137, 143].includes(e.code) && (lib.tries[key] = (lib.tries[key] || 0) + 1) < 20) {
+      step('Waiting for free memory');
+      return setTimeout(() => ((lib.now = null), nextSong()), 9e4);
+    }
+    console.error(e);
+    lib.bad[key] = /^(That|The|No) /.test(e.message) ? e.message : 'This song could not be split into layers';
+  }
+  lib.queue = lib.queue.filter((k) => k !== key);
+  lib.now = null;
+  keep();
+  nextSong();
+}
+function askSong(key) {
+  if (!lists().some((l) => l.songs.some((s) => s.key === key))) throw new Error('unknown song');
+  delete lib.bad[key];
+  // what he asks for now goes ahead of what is waiting
+  lib.queue = [...(lib.now ? [lib.now.key] : []), key, ...lib.queue].filter((k, i, a) => a.indexOf(k) === i);
+  keep();
+  nextSong();
+}
+const library = () => ({
+  lists: lists(),
+  ready: ready(),
+  jobs: {
+    ...Object.fromEntries(lib.queue.map((k, i) => [k, { step: i ? `Waiting, ${i} ahead` : 'Next' }])),
+    ...Object.fromEntries(Object.entries(lib.bad).map(([k, error]) => [k, { error }])),
+    ...(lib.now ? { [lib.now.key]: lib.now } : {}),
+  },
+});
 // Making a tempo, key and voice. What was asked for comes first; then, while nothing else is asked, the pitches
 // either side of it, so the next click on Lower or Higher is instant.
 const jobs = new Map(); // song id -> the one running
@@ -287,14 +380,9 @@ http
       const m = u.pathname.match(/^\/api\/(\w+)(?:\/([^/]+))?(?:\/(\w+))?$/);
       if (m) {
         const [, a, id, act] = m;
-        if (a === 'songs' && !id)
-          return J(
-            r,
-            fs
-              .readdirSync(SONGS)
-              .filter((s) => fs.existsSync(path.join(SONGS, s, 'song.json')))
-              .map((s) => ({ id: s, title: JSON.parse(fs.readFileSync(path.join(SONGS, s, 'song.json'))).title })),
-          );
+        if (a === 'songs' && !id) return J(r, ready());
+        if (a === 'library' && !id) return J(r, library());
+        if (a === 'library' && q.method === 'POST') return (askSong(id), J(r, { ok: 1 }));
         if (a === 'songs' && act === 'remix' && q.method === 'PUT') {
           const b = await body(q);
           JSON.parse(b);
@@ -349,4 +437,7 @@ http
       else r.end();
     }
   })
-  .listen(PORT, '127.0.0.1', () => console.log(`Remix studio: http://localhost:${PORT}`));
+  .listen(PORT, '127.0.0.1', () => {
+    console.log(`Remix studio: http://localhost:${PORT}`);
+    nextSong();
+  });

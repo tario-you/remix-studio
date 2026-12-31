@@ -1,3 +1,4 @@
+import { songLibrary } from './library.js';
 import { TRACKS, T, SR, FPS, Assets, Player, renderMix, barSec, variant, linked, recorded } from './engine.js';
 import { FEELS, feel, stutter, unstutter, putFx, beat } from './remix.js';
 import { layout, paint, overlay, barAt, xOf, rows, rollPat, sung } from './view.js';
@@ -1032,31 +1033,8 @@ function place() {
       : { left: `${innerWidth - DOCK}px`, top: '0', width: `${DOCK}px`, height: '100%' },
   );
 }
-async function songs() {
-  const m = $('#menu');
-  if (m.style.display === 'block') {
-    m.style.display = 'none';
-    return;
-  }
-  const l = await J('/api/songs');
-  m.replaceChildren(
-    ...l
-      .map((s) => [s.title + (s.id === id ? '  ✓' : ''), () => open(s.id)])
-      .concat([['Add a song…', () => $('#file').click()]])
-      .map(([t, f]) => {
-        const b = document.createElement('button');
-        b.textContent = t;
-        b.role = 'menuitem';
-        b.onclick = () => {
-          m.style.display = 'none';
-          f();
-        };
-        return b;
-      }),
-  );
-  m.style.display = 'block';
-  m.querySelector('button').focus();
-}
+const library = songLibrary({ mk, J, open, current: () => id, file: () => $('#file').click(), box: $('#library') });
+const songs = () => library.toggle();
 
 // ---- hands on
 const at = (e) => {
@@ -1478,7 +1456,7 @@ const del = (h) => {
 cv.addEventListener('contextmenu', (e) => e.preventDefault());
 cv.addEventListener('pointerdown', (e) => {
   cv.focus();
-  $('#menu').style.display = 'none';
+  library.hide();
   $('#tip').style.opacity = 0;
   if (!S.p) return;
   const h = at(e);
@@ -1587,7 +1565,7 @@ cv.addEventListener(
   { passive: false },
 );
 addEventListener('keydown', (e) => {
-  if (!S.p || (e.target.closest?.('#menu,#note,#sounds') && e.code !== 'Escape')) return;
+  if (!S.p || (e.target.closest?.('#library,#note,#sounds') && e.code !== 'Escape')) return;
   const m = e.metaKey || e.ctrlKey,
     k = S.p.clips.find((c) => c.id === S.sel);
   if (e.code === 'Space') {
@@ -1597,7 +1575,7 @@ addEventListener('keydown', (e) => {
     e.preventDefault();
     e.shiftKey ? swap(redo, undo) : swap(undo, redo);
   } else if (e.code === 'Escape') {
-    $('#menu').style.display = 'none';
+    library.hide();
     S.sel = null;
   } else if (k && (e.code === 'Backspace' || e.code === 'Delete'))
     mutate(() => {
@@ -1712,7 +1690,7 @@ function frame() {
 }
 const all = await J('/api/songs');
 if (all.length) await open(q.get('song') && all.some((s) => s.id === q.get('song')) ? q.get('song') : all[0].id);
-else (($('#menu').style.display = 'none'), say('Drop a song here'));
+else library.show();
 requestAnimationFrame(frame);
 window.studio = {
   example,
@@ -1722,6 +1700,7 @@ window.studio = {
   exportMp4,
   shots,
   loadShots,
+  library,
   keys,
   beats,
   render: (o) => renderMix(o || S.p, S.song, player.A),

@@ -1,0 +1,94 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["yt-dlp"]
+# ///
+"""song name -> its original recording, audio only.
+find.py --title T --artist A [--sec OFFICIAL_LENGTH] --out FILE_WITHOUT_EXTENSION
+The last line printed is JSON: {"file","url","name","by","sec"} or {"error"}."""
+
+import argparse, json, re, sys, unicodedata
+from urllib.parse import urlencode
+from yt_dlp import YoutubeDL
+
+ap = argparse.ArgumentParser()
+for k in ("title", "artist", "out"):
+    ap.add_argument(f"--{k}", required=True)
+ap.add_argument("--sec", type=float, default=0)
+a = ap.parse_args()
+# other people's versions; skipped unless the title asked for names one
+OTHER = r"live|现场|現場|演唱会|演唱會|cover|翻唱|翻自|karaoke|卡拉|ktv|伴奏|instrumental|纯音乐|reaction|tutorial|教学|教程|lesson|guitar|piano|钢琴|吉他|\bdj\b|dj版|remix|慢摇|slowed|sped|加速|降调|0\.8x|nightcore|8d|1 hour|一小时|循环|合集|playlist|串烧|mashup|女声|男声|女版|男版|童声|\bai\b|铃声|片段|teaser|预告|合唱|choir|音乐会|concert|acoustic|练习室|舞蹈|tabs?\b|playalong"
+low = lambda s: unicodedata.normalize("NFKC", s or "").lower()
+flat = lambda s: re.sub(r"[\W_]+", "", low(s))
+bare = flat(re.sub(r"[(（\[【].*?[)）\]】]", "", a.title)) or flat(a.title)
+names = [flat(x) for x in re.split(r"[&/,、\n]|\bft\.?|\bfeat\.?|\band\b", low(a.artist)) if flat(x)]
+asked = set(re.findall(OTHER, low(a.title)))
+
+
+def score(e):
+    t, by, n = low(e.get("title")), low(e.get("channel") or e.get("uploader")), e.get("duration") or 0
+    if not n or n > 900:
+        return None
+    s = 0.0
+    s += 4 if bare and bare in flat(t) else -4
+    s += 3 if any(x in flat(t) + flat(by) for x in names) else -1
+    s -= 4 * len(set(re.findall(OTHER, t)) - asked)
+    s += 2 * len(asked & set(re.findall(OTHER, t)))
+    if a.sec:
+        d = abs(n - a.sec)
+        s += 4 if d <= 3 else 2 if d <= 10 else 0 if d <= 35 else -5
+    if re.search(r"- topic$|official|官方", by + " " + t):
+        s += 1.5
+    return s + min(2, len(str(int(e.get("view_count") or 0))) / 5) - e["at"] * 0.05
+
+
+got, why = [], ""
+quiet = dict(quiet=True, no_warnings=True, noprogress=True, socket_timeout=20, retries=2, extract_flat=True, ignoreerrors=True)
+
+
+def bilibili(q):
+    with YoutubeDL(quiet) as y:
+        from yt_dlp.networking import Request
+
+        y.urlopen(Request("https://www.bilibili.com/", headers={"Referer": "https://www.bilibili.com/"})).read()  # its search wants a visit first
+        u = "https://api.bilibili.com/x/web-interface/search/type?" + urlencode(dict(search_type="video", keyword=q, page=1))
+        r = json.load(y.urlopen(Request(u, headers={"Referer": "https://search.bilibili.com/"})))
+    for v in (r.get("data") or {}).get("result") or []:
+        m = [int(x) for x in str(v.get("duration") or "0").split(":")]
+        yield dict(title=re.sub(r"<[^>]+>", "", v["title"]), channel=v.get("author"), view_count=v.get("play"), url=f"https://www.bilibili.com/video/{v['bvid']}", duration=sum(x * 60**k for k, x in enumerate(reversed(m))))
+
+
+def youtube(q):
+    with YoutubeDL(quiet) as y:
+        yield from (y.extract_info(f"ytsearch12:{q}", download=False) or {}).get("entries") or []
+
+
+both = [f"{a.title} {a.artist}", f"{a.artist} {re.sub(r"^(the|a|an) ", "", a.title, flags=re.I)} 无损"]
+for name, where, ask in (("Bilibili", bilibili, both[:1]), ("Bilibili", bilibili, both[1:]), ("YouTube", youtube, both[:1])):
+    print(f"Looking on {name}", file=sys.stderr, flush=True)
+    try:
+        for i, e in enumerate(x for q in ask for x in where(q)):
+            if e and (s := score({**e, "at": i})) is not None:
+                got.append((s, e["url"], e))
+    except Exception as x:
+        why = str(x)
+    got.sort(key=lambda g: -g[0])
+    if got and got[0][0] >= 7:
+        break
+shut = False
+for s, url, e in got[:20]:
+    if s < 6.5:
+        break
+    if shut and "youtu" in url:
+        continue
+    print(f"Downloading ({s:.1f}) {e.get('title')}", file=sys.stderr, flush=True)
+    try:
+        with YoutubeDL({**quiet, "extract_flat": False, "ignoreerrors": False, "noplaylist": True, "format": "bestaudio/best", "outtmpl": a.out + ".%(ext)s", "overwrites": True}) as y:
+            r = y.extract_info(url, download=True)
+            print(json.dumps(dict(file=y.prepare_filename(r), url=r.get("webpage_url") or url, name=r.get("title"), by=r.get("channel") or r.get("uploader"), sec=r.get("duration"), sure=round(s, 1)), ensure_ascii=False))
+            sys.exit(0)
+    except Exception as x:
+        why = str(x)
+        shut = shut or "not a bot" in why  # it wants a person: leave it be, and look at the others
+print(json.dumps(dict(error="No original recording of this song was found" if not why else "The song was found but could not be downloaded"), ensure_ascii=False))
+print(why[:300], file=sys.stderr)
+sys.exit(1)

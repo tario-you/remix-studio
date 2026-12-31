@@ -39,6 +39,7 @@ Then you change what you want and press **Export MP4**. The video is the studio 
 | Do this | To get this |
 |---|---|
 | Space | Play or pause |
+| **Songs** | Pick what to remix: the hottest songs, your own list, or the ones already split into layers |
 | Drag BPM, Key or Voice up and down | Change speed, pitch, or how male or female the voice sounds, each on its own |
 | **Adjust**, or the sliders beside each track | One slider for speed and pitch, heard as you drag, plus reverb, echo and volume. **Pitch on its own** changes speed, pitch and tone apart, but softens the voice. Every effect starts off |
 | **Sounds** | Press play to hear a sound on your song's chorus, then switch it on or slide it up to keep it |
@@ -59,6 +60,26 @@ Then you change what you want and press **Export MP4**. The video is the studio 
 | Shift-drag on the ruler | Mark a loop |
 | Cmd or Ctrl + scroll | Zoom |
 | Cmd or Ctrl + Z | Undo |
+
+## Songs
+
+**Songs** opens the library. Press **Get** on a song and the studio finds the original recording, downloads it and splits it into layers. That takes a few minutes, one song at a time, and it carries on if you close the page. Then press **Remix**. You can also add a file of your own.
+
+The lists are yours to fill, in `songs/_library/lists.json`:
+
+```json
+[
+  {
+    "id": "hot",
+    "name": "Hot on Douyin",
+    "songs": [{ "key": "s1", "title": "晴天", "artist": "周杰伦", "rank": 1, "sec": 269 }]
+  }
+]
+```
+
+- `key` is any short name of letters and numbers, one per song.
+- `sec` is the official length. It is optional, and helps the finder skip live versions and covers.
+- `find.py` looks on Bilibili first, then YouTube. Songs belong to the people who made them, so none come with this repo.
 
 ## DJ clips
 
