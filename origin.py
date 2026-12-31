@@ -16,6 +16,7 @@ writer   the page credits who wrote that song; name: the page has the song's wor
 people   someone under the clip's page says which song it is; credit: NetEase names the song it was made from
 videos   YouTube titles with the clip's line in them name the song; title: that line is in no other song;
 catalog  a catalog marks this very recording an original
+"own_version": true marks a whole song in another singer's voice, no DJ's cut (恋人 by 李荣浩): keep that voice.
 "file_is" is set when the audio we hold is some other song than the clip it stands for. The clip's own name alone only says
 where to look. Which recording came first is what the catalogs say of it: Kugou and NetEase mark originals."""
 
@@ -1242,7 +1243,11 @@ def judge(title, artist, sec, marks, heard, own, by, shop="QQ Music", people=(),
     if best.get("again"):  # its words are the clip's own, written down by a machine for both
         proof = [p for p in proof if p not in ("page", "name", "writer")]
         count(first)
-    if same_who(best["artist"], artist) and core(best["title"]) == core(title) and not edited:
+    alike = not edited and core(best["title"]) == core(title) and sec
+    # HYUKOH & 落日飛車 in one shop is 落日飞车 in another: one title, one length to the second, one name inside the other
+    inside = lambda a, b: f" {' '.join(tokens(a))} " in f" {' '.join(tokens(b))} "
+    one = alike and abs(best["sec"] - float(sec)) <= 1 and (inside(best["artist"], artist) or inside(artist, best["artist"]))
+    if one or (same_who(best["artist"], artist) and core(best["title"]) == core(title) and not edited):
         out["same"] = True
         proof = [p for p in proof if p not in ("page", "name")]  # it is itself, which says nothing
         if set(by) & set(who(artist)):
@@ -1257,6 +1262,8 @@ def judge(title, artist, sec, marks, heard, own, by, shop="QQ Music", people=(),
         count(first or "catalog" in proof)
     elif same_who(best["artist"], artist) and core(best["title"]) == core(title) and not best["first"] and (re.search(EDITED, low(best["title"])) or abs(best["sec"] - float(sec or 0)) <= 1):
         proof = []  # the search came back to the edit itself, which is no original
+    elif alike and float(sec) >= 0.75 * best["sec"]:
+        out["own_version"] = True  # 恋人 by 李荣浩: a whole song in another singer's voice and no DJ's cut, so the voice he liked is this one
     out["ids"] = {c["at"]: c["id"] for c in reversed(kin) if same_who(c["artist"], best["artist"]) and abs(c["sec"] - best["sec"]) <= 3 and c["at"] != "lrclib"}
     # the audio came from a search by name and can be some other song: its page says one thing, the sound of the file another
     far = max((m for m in clear if not itself(m["title"], m["artist"]) and m["n"] >= m["of"] / 2 and "music alone" not in m["at"]), key=lambda m: m["n"] / m["of"], default=None)
