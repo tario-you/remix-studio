@@ -667,14 +667,16 @@ def judge(title, artist, sec, marks, heard, own, by):
     how.append(("first recording: " + " and ".join(first) + " say so") if first else "first recording: no catalog says whose it is")
     out = dict(title=re.sub(r"\s+", " ", best["title"]).strip(), artist=best["artist"].replace("、", "/"), sec=best["sec"], line=line, how=how, ways=ways)
     out["sure"] = round((0.3, 0.8, 0.95, 0.98, 0.99)[min(ways, 4)] * (1 if first else 0.8), 2)
-    if same_who(best["artist"], artist) and not edited and core(best["title"]) == core(title):
+    if same_who(best["artist"], artist) and core(best["title"]) == core(title):
         out["same"] = True
+        if edited and not best["first"]:  # the search came back to the edit itself, which is no original
+            ways = 0
     if page >= 0.35 and much < 0.03 and len(tokens(text)) > 40 and not good:
         out["audio"] = "the audio here is another song"
     out["ids"] = {c["at"]: c["id"] for c in reversed(kin) if same_who(c["artist"], best["artist"]) and abs(c["sec"] - best["sec"]) <= 3 and c["at"] != "lrclib"}
     if not ways:  # a name alone proves nothing: it is only a place to look
-        own_name = core(best["title"]) == core(title) and (len(tokens(core(title))) >= 3 or len(core(title)) >= 9)
-        maybe = {k: out[k] for k in ("title", "artist", "sec")} if lined or own_name else None
+        own_name = not out.get("same") and core(best["title"]) == core(title) and (len(tokens(core(title))) >= 3 or len(core(title)) >= 9)
+        maybe = {k: out[k] for k in ("title", "artist", "sec")} if own_name or (lined and not out.get("same")) else None
         return dict(error="Not proven", **({"maybe": maybe, "sure": 0.5 if lined else 0.3} if maybe else {"sure": 0}), ways=0, how=how, heard=" ".join(heard)[:200])
     # a mix of two songs: what is left over is looked for once more
     if text and much < 0.6 and ways:
