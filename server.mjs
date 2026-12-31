@@ -320,8 +320,12 @@ const cards = new Map(),
   found = () => {
     const d = path.join(LIB, 'src'),
       have = (fs.existsSync(d) ? fs.readdirSync(d) : []).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));
-    for (const k of have) if (!cards.has(k)) cards.set(k, read(path.join(d, `${k}.json`), {}).near);
-    return { have, near: Object.fromEntries(have.filter((k) => cards.get(k)).map((k) => [k, cards.get(k)])) };
+    for (const k of have) {
+      const f = path.join(d, `${k}.json`),
+        at = fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs;
+      if (cards.get(k)?.at !== at) cards.set(k, { at, near: read(f, {}).near });
+    }
+    return { have, near: Object.fromEntries(have.filter((k) => cards.get(k)?.near).map((k) => [k, cards.get(k).near])) };
   };
 const library = () => ({
   lists: lists(),

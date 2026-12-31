@@ -43,6 +43,12 @@ dur = sf.info(wav).duration
 
 
 def split():
+    # a real voice stem may be here already; otherwise a model made for voices takes it out first, and Demucs only
+    # gets what is left to share out
+    if not os.path.exists(f"{out}/vocals.wav"):
+        say("Taking the voice out")
+        here = os.path.dirname(os.path.abspath(__file__))
+        subprocess.run(["uv", "run", "-q", os.path.join(here, "voice.py"), wav, f"{out}/vocals.wav"], check=True)
     say("Splitting into stems")
     import torch
 
@@ -52,20 +58,24 @@ def split():
 
     dev = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
     mix = sf.read(wav, dtype="float32", always_2d=True)[0].T
-    x = torch.tensor(mix)
+    sung = np.zeros_like(mix)
+    v = sf.read(f"{out}/vocals.wav", dtype="float32", always_2d=True)[0].T[:, : mix.shape[1]]
+    sung[:, : v.shape[1]] = v  # one channel fills both
+    sf.write(f"{out}/vocals.wav", sung.T, SR, subtype="FLOAT")
+    x = torch.tensor(mix - sung)
     r = x.mean(0)
     m, s = r.mean(), r.std() + 1e-8
     R = {}
     for n in ["htdemucs", "htdemucs_6s"]:
         M = get_model(n)
         y = apply_model(M, ((x - m) / s)[None], device=dev, shifts=1, overlap=0.25, split=True)[0] * s + m
-        want = ("vocals", "drums", "bass") if n == "htdemucs" else ("guitar", "piano")
+        want = ("drums", "bass") if n == "htdemucs" else ("guitar", "piano")
         R.update({k: v.copy() for k, v in zip(M.sources, y.cpu().numpy()) if k in want})
         del M, y
         if dev == "mps":
             torch.mps.empty_cache()
     st = R
-    st["other"] = mix - sum(st.values())
+    st["other"] = mix - sung - sum(st.values())
     for k, v in st.items():
         sf.write(f"{out}/{k}.part.wav", v.T, SR, subtype="FLOAT")
         os.replace(f"{out}/{k}.part.wav", f"{out}/{k}.wav")

@@ -21,7 +21,7 @@ ap.add_argument("--url", default="")  # a copy already known to be right
 a = ap.parse_args()
 # other people's versions; skipped unless the title asked for names one
 OTHER = (
-    r"现场|現場|演唱会|演唱會|音乐会|翻唱|翻自|卡拉|伴奏|纯音乐|教学|教程|钢琴|吉他|dj版|慢摇|加速|降调|0\.8x|一小时|循环|合集|串烧|女声|男声|女版|男版|童声|铃声|片段|预告|合唱|练习室|舞蹈"
+    r"歌切|现场|現場|演唱会|演唱會|音乐会|翻唱|翻自|卡拉|伴奏|纯音乐|教学|教程|钢琴|吉他|dj版|慢摇|加速|降调|0\.8x|一小时|循环|合集|串烧|女声|男声|女版|男版|童声|铃声|片段|预告|合唱|练习室|舞蹈"
     r"|(?<![a-z])(?:live|cover|karaoke|ktv|instrumental|reaction|tutorial|lesson|guitar|piano|dj|remix|slowed|sped|nightcore|8d|1 hour|playlist|mashup|ai|teaser|choir|concert|acoustic|tabs?|playalong|edit|extended|bootleg|flip|rework|mix|phonk|hardstyle|techno|house|type beat|demo|loop|looped|reverb|sub|transition)(?![a-z])"
 )
 low = lambda s: unicodedata.normalize("NFKC", s or "").lower()
@@ -199,7 +199,7 @@ if a.near and telling and not limited() and (re.search(EDIT, low(a.title)) or "d
     song = re.sub(r"[(（\[【|].*", "", a.title).strip() or a.title
     song = re.sub(r"(?i)\s*(dj|remix|版)+\s*$", "", song).strip()
     key = flat(song)
-    bad = r"伴奏|纯音乐|教学|教程|翻唱|翻自|cover|钢琴|吉他|合集|串烧|循环|一小时|1 hour|reaction|练习室|舞蹈|铃声|片段|ktv|卡拉|合唱|现场|(?<![a-z])live(?![a-z])"
+    bad = r"歌切|伴奏|纯音乐|教学|教程|翻唱|翻自|cover|钢琴|吉他|合集|串烧|循环|一小时|1 hour|reaction|练习室|舞蹈|铃声|片段|ktv|卡拉|合唱|现场|(?<![a-z])live(?![a-z])"
     for near, ask in (("another DJ version", f"{song} DJ版"), ("the original song", f"{song} 原唱 无损")):
         l = []
         for where in (kuwo, bilibili, soundcloud, netease):
