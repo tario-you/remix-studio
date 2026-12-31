@@ -381,6 +381,9 @@ def settle(L):
     for where, key, r in l:
         w, c = home.get(song(r), ("", {}))
         mine = read(f"{L}/orig/{where}/card.json")
+        if mine.get("same") and song(read(f"{L}/orig/{mine['same']}/card.json")) != song(mine):  # that mix has another name now
+            os.remove(f"{L}/orig/{where}/card.json")
+            mine = {}
         if c and (not mine or mine.get("same") == w and mine["voice"] != c["voice"]):
             os.makedirs(f"{L}/orig/{where}", exist_ok=True)
             m = c.get("mixes", {}).get(key)
@@ -390,6 +393,7 @@ def settle(L):
 def library(L, ways, wait, again=None):
     end, taken, mine = time.time() + wait, {}, threading.Lock()
     rests.file = f"{L}/src/rests.json"
+    settle(L)
     inbox = lambda where: f"{L}/orig/.in/" + where.replace("/", "-")
 
     def next_():
