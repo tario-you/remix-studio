@@ -1,0 +1,33 @@
+#!/bin/sh
+# remix        start the studio if it is off, and open it
+# remix stop   turn it off
+f=$0
+while [ -L "$f" ]; do l=$(readlink "$f"); case $l in /*) f=$l ;; *) f=$(dirname "$f")/$l ;; esac; done
+cd "$(dirname "$f")" || exit 1
+port=${PORT:-4317}
+url=http://localhost:$port
+up() { curl -s -o /dev/null -m 2 "http://127.0.0.1:$port/"; }
+
+if [ "$1" = stop ]; then
+  p=$(lsof -tnP -iTCP:"$port" -sTCP:LISTEN | head -1)
+  [ -z "$p" ] && echo "The studio is already off." && exit
+  case $(ps -o command= -p "$p") in *server.mjs*) ;; *) echo "Something else is using port $port, so nothing was stopped."; exit 1 ;; esac
+  k=$(ps -o ppid= -p "$p" | tr -d ' ')
+  # its keeper would start it again, so that one goes, and takes the studio along
+  case $(ps -o command= -p "$k") in *keep.mjs*) kill "$k" ;; *) kill "$p" ;; esac
+  echo "The studio is off. Your remixes are saved."
+  exit
+fi
+
+if ! up; then
+  echo "Starting the studio..."
+  nohup node keep.mjs "$port" >/dev/null 2>&1 &
+  i=0
+  while ! up; do
+    i=$((i + 1))
+    [ $i -gt 60 ] && echo "It did not start. To see why, run: cd $(pwd) && node server.mjs $port" && exit 1
+    sleep 0.5
+  done
+fi
+echo "The studio is on: $url"
+open -a "Google Chrome" "$url" 2>/dev/null || open "$url" 2>/dev/null || xdg-open "$url" 2>/dev/null

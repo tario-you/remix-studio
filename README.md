@@ -20,7 +20,13 @@ git clone https://github.com/tario-you/tiktok-dj-mix && cd tiktok-dj-mix && npm 
 
 Open http://localhost:4317 in Chrome and drop a song on the page. The first song downloads the stem and beat models, so it takes longer.
 
-`node keep.mjs` starts the studio again whenever it stops.
+To start it from anywhere, put the `remix` command on your path once, from inside the folder:
+
+```bash
+ln -s "$PWD/remix" /usr/local/bin/remix
+```
+
+Then `remix` starts the studio if it is off and opens it, and `remix stop` turns it off. While it is on, it comes back by itself if it crashes.
 
 ## What it does to a song
 
