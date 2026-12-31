@@ -32,7 +32,12 @@ export function autoPlan(song) {
     L = 8,
     mean = (a, s, n) => a.slice(s, s + n).reduce((x, y) => x + y, 0) / n,
     loud = (s) => mean(E.drums, s, L) + mean(E.bass, s, L) * 0.5;
-  const hs = song.hook.filter((h) => h + L <= song.bars),
+  // with nobody singing there is no chorus to go by: the loudest stretch is the best part
+  const all = (s) => Object.values(E).reduce((t, e) => t + e.slice(s, s + L).reduce((x, y) => x + 10 ** (y / 10), 0), 0),
+    sung = vo.filter((v) => v > -36).length > song.bars * 0.08;
+  let top = 0;
+  for (let i = 1; i + L <= song.bars && !sung; i++) if (all(i) > all(top)) top = i;
+  const hs = (sung ? song.hook : [top]).filter((h) => h + L <= song.bars),
     H = hs.reduce((a, b) => (loud(b) > loud(a) ? b : a), hs[0] ?? 0),
     last = hs.at(-1) ?? H;
   let q = null;
@@ -532,14 +537,18 @@ export function feel(id, song, pk, plans, keep) {
   for (const k in t) show(k, false);
   p.clips = p.clips.filter((c) => c.tr !== 'fx');
   show('vocals', true);
-  if (id === 'real' && song.notes)
+  // hardly a voice in it: an instrumental starts as itself, slowed, with its drums
+  let sung = 0;
+  for (const v of pk) sung += v > 20;
+  const plain = id === 'real' && sung < 0.05 * pk.length;
+  if (id === 'real' && song.notes && !plain)
     for (const k of Object.values(AS_NOTES))
       show(
         k,
         p.clips.some((c) => c.tr === k),
       );
   else if (id === 'real')
-    for (const k of ['piano', 'guitar', 'other', 'bass'])
+    for (const k of ['piano', 'guitar', 'other', 'bass', ...(plain ? ['drums'] : [])])
       (show(k, true), Object.assign(t[k], { vol: 0, pan: 0, rev: 0, dly: 0, lp: 1, hp: 0 }));
   else show(id === 'one' ? 'line' : 'strings', true);
   line(p, song, plan);
