@@ -42,38 +42,42 @@ def ask(x, *more):
         return {"error": type(e).__name__}
 
 
-def look(x):
-    if x.get("url"):  # a copy already known to be right
-        r = ask(x, "--url", x["url"])
-        if "error" not in r and x.get("sec") and abs((r.get("sec") or 0) - x["sec"]) > 12:
-            r = r | {"near": "a cut of a different length"} if (r.get("sec") or 0) > 0.7 * x["sec"] else {"error": "only a piece of the song"}
-        if "error" not in r or r.get("limited"):
-            return r
-    return ask(x, "--near")
+def known(x):  # a copy already known to be right
+    r = ask(x, "--url", x["url"])
+    if "error" not in r and x.get("sec") and abs((r.get("sec") or 0) - x["sec"]) > 12:
+        r = r | {"near": "a cut of a different length"} if (r.get("sec") or 0) > 0.7 * x["sec"] else {"error": "only a piece of the song"}
+    return r
 
 
 rest_until = rests = 0
 tried = set()  # asked of the other sites while Bilibili rests
+linked = set()  # songs whose known copy was tried
 while True:
     missing = {k: v for k, v in read(MISSING, {}).items() if isinstance(v, dict) and time.time() - v["at"] < 7 * 86400}
     todo = {x["key"]: x for l in read(os.path.join(L, "lists.json"), []) for x in l["songs"] if not have(x["key"]) and x["key"] not in missing}
     if not todo:
         break
-    resting = time.time() < rest_until
-    x = next((x for k, x in todo.items() if not resting or k not in tried), None)
-    if not x:
-        time.sleep(10)
-        continue
-    r = ask(x, "--rest") if resting else look(x)
-    tried.add(x["key"])
+    resting = time.time() < rest_until  # its search, that is: a video with a link still comes
+    if x := next((x for k, x in todo.items() if x.get("url") and k not in linked), None):
+        linked.add(x["key"])
+        r, searched = known(x), False
+        if "error" in r:
+            continue
+    else:
+        x = next((x for k, x in todo.items() if not resting or k not in tried), None)
+        if not x:
+            time.sleep(10)
+            continue
+        r, searched = ask(x, "--rest" if resting else "--near"), not resting
+        tried.add(x["key"])
     if "error" not in r:
         r["file"] = os.path.basename(r["file"])
         write(card(x["key"]), r)
-    elif not resting and r.get("limited"):
+    elif searched and r.get("limited"):
         rests += 1
         rest_until = time.time() + min(900, 150 * rests)
-    elif not resting:
+    elif searched:
         rests = 0
         write(MISSING, {**missing, x["key"]: dict(error=r["error"], at=time.time())})
-    print(f"{len(todo)} to go |", x["title"][:40], "/", (x.get("artist") or "")[:16], "->", r.get("near") or r.get("error") or "found", "|", (r.get("name") or "")[:60], r.get("sec") or "", "| resting" if resting else "", flush=True)
-    time.sleep(2)
+    print(f"{len(todo)} to go |", x["title"][:40], "/", (x.get("artist") or "")[:16], "->", r.get("near") or r.get("error") or "found", "|", (r.get("name") or "")[:60], r.get("sec") or "", "" if searched else "| known copy" if r.get("sure") == 99 else "| resting", flush=True)
+    time.sleep(8 if searched else 2)
