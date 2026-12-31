@@ -31,6 +31,7 @@ for k in ("title", "artist", "file", "voice", "library"):
 ap.add_argument("--sec", type=float, default=0)
 ap.add_argument("--only", nargs="*", default=[])
 ap.add_argument("--heard", default=os.environ.get("REMIX_HEARD", ""))  # a node module with neteaseName(pcm), if there is one
+ap.add_argument("--silent", action="store_true")  # only the songs with no audio: these need no listening
 ap.add_argument("--again", action="store_true")  # look again at songs already named
 a = ap.parse_args()
 note = lambda *x: print(*x, file=sys.stderr, flush=True)
@@ -570,7 +571,7 @@ def origin(title, artist, sec=0, file="", voice="", key=""):
     if not best:
         if clear:
             how.append("sound: " + "; ".join(f"{m['at']} {m['n']}/{m['of']} {m['title']} / {m['artist']}" for m in clear[:3]))
-        return dict(error="No original was found", heard=" ".join(heard)[:200], how=how)
+        return dict(error="No original was found", sure=0, ways=0, how=how, heard=" ".join(heard)[:200])
     kins = {core(c["title"]) for c in kin}
     lyric = sheet(best)
 
@@ -613,12 +614,16 @@ def origin(title, artist, sec=0, file="", voice="", key=""):
         first.append("a cover's credit")
     how.append(("first recording: " + " and ".join(first) + " say so") if first else "first recording: no catalog says whose it is")
     out = dict(title=re.sub(r"\s+", " ", best["title"]).strip(), artist=best["artist"].replace("、", "/"), sec=best["sec"], line=line, how=how, ways=ways)
-    out["sure"] = round((0.4, 0.8, 0.95, 0.98)[ways] * (1 if first else 0.8) * (1.4 if lined and not ways else 1 if ways or line or core(best["title"]) == core(title) else 0.5), 2)
+    out["sure"] = round((0.4, 0.8, 0.95, 0.98)[ways] * (1 if first else 0.8), 2)
     if same_who(best["artist"], artist) and not edited and core(best["title"]) == core(title):
         out["same"] = True
     if page >= 0.35 and much < 0.03 and len(tokens(text)) > 40 and not good:
         out["audio"] = "the audio here is another song"
     out["ids"] = {c["at"]: c["id"] for c in reversed(kin) if same_who(c["artist"], best["artist"]) and abs(c["sec"] - best["sec"]) <= 3 and c["at"] != "lrclib"}
+    if not ways:  # a name alone proves nothing: it is only a place to look
+        own_name = core(best["title"]) == core(title) and len(tokens(core(title))) >= 3
+        maybe = {k: out[k] for k in ("title", "artist", "sec")} if lined or own_name else None
+        return dict(error="Not proven", **({"maybe": maybe, "sure": 0.5 if lined else 0.3} if maybe else {"sure": 0}), ways=0, how=how, heard=" ".join(heard)[:200])
     # a mix of two songs: what is left over is looked for once more
     if text and much < 0.6 and ways:
         g = grams(tokens(lyric))
@@ -634,7 +639,7 @@ def origin(title, artist, sec=0, file="", voice="", key=""):
 def library(root):
     global db
     lib = os.path.join(root, "_library")
-    db = sqlite3.connect(os.path.join(lib, "origin.db"), check_same_thread=False)
+    db = sqlite3.connect(os.path.join(lib, "origin.db"), check_same_thread=False, timeout=30)
     db.execute("create table if not exists kept(k text primary key, v text)")
     link = os.path.join(lib, "heard.mjs")
     a.heard = a.heard or (link if os.path.exists(link) else "")
@@ -653,6 +658,8 @@ def library(root):
 
     edited = lambda s: bool(re.search(EDITED, low(s["title"] + " " + s["artist"])))
     todo = [songs[k] for k in a.only] if a.only else sorted(songs.values(), key=lambda s: (not edited(s), not paths(s["key"])[1], not paths(s["key"])[0]))
+    if a.silent:
+        todo = [s for s in todo if not paths(s["key"])[0]]
     todo = [s for s in todo if a.again or a.only or s["key"] not in done]
 
     def one(s):
@@ -664,7 +671,8 @@ def library(root):
             return
         if not f:
             r["how"] = ["no audio: by its name only"] + r.get("how", [])
-        with wl:
+        with wl, open(out + ".lock", "w") as held:  # two runs may write side by side
+            fcntl.flock(held, fcntl.LOCK_EX)
             now = json.load(open(out)) if os.path.exists(out) else {}
             now[s["key"]] = r
             with open(out + ".new", "w") as w:
@@ -675,8 +683,8 @@ def library(root):
     with ThreadPoolExecutor(6) as ex:
         list(ex.map(one, todo))
     now = json.load(open(out))
-    n = Counter(r.get("ways", "none found") for r in now.values())
-    print(json.dumps({"songs": len(now), "two ways": n[2] + n[3], "one": n[1], "none": n[0] + n["none found"], "file": out}))
+    n = Counter(r["ways"] for r in now.values())
+    print(json.dumps({"songs": len(now), "two ways or more": n[2] + n[3], "one": n[1], "none": n[0], "file": out}))
 
 
 if a.library:
