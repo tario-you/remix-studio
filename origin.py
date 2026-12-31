@@ -4,7 +4,8 @@
 # ///
 """a DJ mix, remix, sped-up or renamed clip -> the original song it was made from.
 origin.py --title T --artist A [--file AUDIO] [--voice SPLIT_VOICE] [--sec N]
-The last line printed is JSON: {"title","artist","sec","line","how":[...],"sure":0-1,"ways":0-5} or {"error"}.
+The last line printed is JSON: {"title","artist","sec","line","how":[...],"sure":0-1,"ways":0-5, "parts":[...], "same_recording"} or {"error"}.
+"parts" is every original heard in the mix, with its role and from and to in seconds: a mix can be made of several.
 origin.py --library SONGS_DIR [--only KEY ...]  names a whole library into SONGS_DIR/_library/origin.json, a song at a time.
 
 Two ways that do not lean on each other prove a name: the sound (Kugou, NetEase and Shazam name the same song over
@@ -61,6 +62,16 @@ def names_in(title):
         if cut is OUT and len(l := re.sub(cut, " ", p).split()) >= 3 and all(re.fullmatch(r"[\u4e00-\u9fff]{2,6}", x) for x in l):
             out += l  # three songs in a row
     return out
+
+
+
+
+def joined(title):
+    """The songs a title joins with an x or a plus: 幻昼X海誓山盟, 虚拟＋鲸落."""
+    t = re.sub(r"[(（\[【].*", "", low(title)).strip()
+    l = [x.strip() for x in re.split(r"\s*[+＋]\s*|(?<=[\u4e00-\u9fff])\s*x\s*(?=[\u4e00-\u9fff])", t)]
+    l = l if len(l) > 1 else x if len(x := re.sub(OUT, " ", t).split()) > 2 and all(re.fullmatch(r"[\u4e00-\u9fff]{2,6}", y) for y in x) and len({y[0] for y in x}) > 1 else []
+    return [x for x in l if re.search(r"[^\W\d]{2}", x)]
 
 
 core = lambda t: flat((names_in(t) or [t])[0])
@@ -140,7 +151,7 @@ def kept(key, make):
     return v
 
 
-GAP = {"netease": 0.25, "kugou": 0.15, "kugou-sound": 0.12, "netease-sound": 0.25, "lrclib": 0.5, "shazam": 2.5, "qq": 0.4}  # seconds between two asks
+GAP = {"netease": 0.15, "kugou": 0.1, "kugou-sound": 0.12, "netease-sound": 0.25, "lrclib": 0.5, "shazam": 2.5, "qq": 0.4, "apple": 3.2}  # seconds between two asks
 turn, locks, rest = {}, {k: threading.Lock() for k in GAP}, {}
 
 
@@ -236,7 +247,8 @@ def qq(title, artist):
         return ""
 
     t = kept(f"qq:{title}|{artist}", make) or ""
-    return words_of(t), writers(t)
+    lines = [(int(m) * 60 + float(x), w) for m, x, l in re.findall(r"\[(\d+):(\d+(?:\.\d+)?)\](.*)", t) if (w := words_of(l))]
+    return words_of(t), writers(t), lines
 
 
 def sheet(c):
@@ -268,7 +280,7 @@ def samples(path, rate):
     """A song as mono floats; .pcm is 16-bit stereo at 44.1 kHz."""
     import av
 
-    if path.endswith(".pcm"):
+    if isinstance(path, str) and path.endswith(".pcm"):
         x = np.fromfile(path, "<i2")
         x = x[: len(x) // 2 * 2].reshape(-1, 2).mean(1).astype("f4") / 32768
         return resample(x, 44100 / rate)
@@ -425,6 +437,30 @@ def listen(path, key=""):
     return kept(f"heard:{key}", make)
 
 
+def listen_apart(voice, key=""):
+    """The voice alone and the music alone (no drums), window by window: [[second, "voice" or "music", who says, title, artist]]."""
+
+    def make():
+        near = lambda n: next((p for e in ("flac", "pcm") if os.path.exists(p := os.path.join(os.path.dirname(voice), f"{n}.{e}"))), None)
+        v, rest_ = samples(voice, 8000), [samples(p, 8000) for n in ("other", "guitar", "piano", "bass") if (p := near(n))]
+        n = min(map(len, rest_), default=0)
+        both = {"voice": v, **({"music": sum(x[:n] for x in rest_)} if n else {})}
+        T = len(v) / 8000
+        jobs = []
+        for t in np.arange(1, max(2, T - 4), min(14, max(5, T / 14))):
+            for name, x in both.items():
+                c = x[int(t * 8000) :][:32000]
+                if len(c) > 16000 and float(np.sqrt((c**2).mean())) > 0.004:
+                    jobs += [(round(float(t)), name, many.submit(f, c)) for f in (kugou_hears, netease_hears)]
+        got = [(t, name, j.result()) for t, name, j in jobs]
+        hits = [[t, name, r["at"], r["title"], r["artist"]] for t, name, r in got if isinstance(r, dict)]
+        if sum(r == "no answer" for _, _, r in got) > len(got) / 8:
+            raise Unsure(hits)
+        return hits
+
+    return kept(f"apart:{key}", make)
+
+
 def tally(got, named, of, back=""):
     for r in named:
         if isinstance(r, dict):
@@ -457,7 +493,7 @@ def transcribe(path, key="", most=6):
             for i in sorted(sorted(loud, key=lambda i: -loud[i])[:most]):  # two minutes hold every verse and chorus of an edit
                 p = x16[i : i + size]
                 if loud[i] > 0.004:
-                    out.append(re.sub(r"<\|[^|]*\|>", "", model.generate(mx.array(p), verbose=False).text).strip())
+                    out.append([i // 16000, re.sub(r"<\|[^|]*\|>", "", model.generate(mx.array(p), verbose=False).text).strip()])
             return out
 
     return (kept(f"sung:{key}", lambda: speech.submit(make).result()) if key else speech.submit(make).result()) or []
@@ -483,6 +519,8 @@ def lines(heard, n=4):
 def find(heard, marks, title, artist, sec):
     """The best song for what is heard: (candidate, share of the words, every candidate of the same song)."""
     text, got, jobs = "\n".join(heard), {}, []
+    # a song not named as an edit is first of all itself
+    its = lambda c: not re.search(EDITED, low(title + " " + artist)) and same_who(c["artist"], artist) and core(c["title"]) == core(title)
     from_sound = [m["title"] for m in marks if m["n"] >= 2][:3]
     names = list(dict.fromkeys(n for t in [title] + from_sound for n in names_in(t)))[:6]
     western = not re.search(r"[\u4e00-\u9fff]", title + text)
@@ -527,13 +565,13 @@ def find(heard, marks, title, artist, sec):
         l = [c for c in look if core(c["title"]) in named or named_after(title, c["lyric"])]
         if not l:
             return None, 0, []
-        top, most = max(l, key=lambda c: (named_after(title, c["lyric"]), core(c["title"]) == core(title), trust(c))), 0
+        top, most = max(l, key=lambda c: (its(c), named_after(title, c["lyric"]), core(c["title"]) == core(title), trust(c))), 0
     # the same song by everyone who sang it: the same words, whatever the name
     if text and most < 0.12:
         l = [c for c in look if core(c["title"]) in named or named_after(title, c["lyric"])]
         if not l:
             return None, most, []
-        top = max(l, key=lambda c: (named_after(title, c["lyric"]), core(c["title"]) in {core(t) for t in from_sound}, trust(c)))
+        top = max(l, key=lambda c: (its(c), named_after(title, c["lyric"]), core(c["title"]) in {core(t) for t in from_sound}, trust(c)))
     n = (names_in(top["title"]) or [top["title"]])[0]
     for j in [many.submit(netease, n), many.submit(kugou, n), many.submit(netease, n + " 原唱"), many.submit(kugou, n + " 原唱")]:
         add(j.result())
@@ -559,8 +597,8 @@ def find(heard, marks, title, artist, sec):
             s += 5 * min(1, c["share"] / most)
         if whens and c["when"] == whens[0]:
             s += 1.5
-        if re.search(r"20[12]\d", c["title"]):  # a later year's cut
-            s -= 1.5
+        if re.search(r"20[12]\d|demo|片段|试听|remaster", low(c["title"])) or c["sec"] < 60:  # a later year's cut, a sketch, a piece
+            s -= 2.5
         if any(w in wrote for w in who(c["artist"])):  # sung by who wrote it
             s += 2
         if c.get("day") and days and c["day"] == days[0]:
@@ -571,19 +609,232 @@ def find(heard, marks, title, artist, sec):
     return best, best.get("share", 0), kin
 
 
-def origin(title, artist, sec=0, file="", voice="", key=""):
+def page_of(m):
+    """A release a listener named, in the catalogs, with its lyric read."""
+    l = [c for c in netease(f"{m['title']} {m['artist']}") + kugou(f"{m['title']} {m['artist']}") if flat(c["title"]) == flat(m["title"]) and same_who(c["artist"], m["artist"])]
+    return next((c for c in l if sheet(c)), l[0] if l else None)
+
+
+def fits(m, kin, lyric):
+    """Is what a listener named this same song? Two songs can share a name, so their words are compared where both have them."""
+    kins = {core(c["title"]) for c in kin}
+    named = any(core(n) in kins for n in [m["title"]] + names_in(m["title"])) or named_after(m["title"], lyric)
+    if any(same_who(m["artist"], c["artist"]) and core(c["title"]) == core(m["title"]) for c in kin):
+        return True
+    l = page_of(m)
+    if l and len(tokens(l["lyric"])) > 30 and len(tokens(lyric)) > 30:
+        return max(share(l["lyric"], lyric), share(lyric, l["lyric"])) > (0.1 if named else 0.35)
+    return named
+
+
+def origin(title, artist, sec=0, file="", voice="", key="", card=""):
     """The sound and the clip's own pages first. Only a song these two do not settle has its words written down."""
-    marks, heard = [], []
-    own, by = qq(title, artist)
+    marks, pieces, hits = [], [], []
+    own, by, timed = qq(title, artist)
     if len(grams(tokens(own))) < 12:
-        own = ""
+        own, timed = "", []
+    edited = bool(re.search(EDITED, low(title + " " + artist)))
     if file:
         marks = listen(file, key)
-        heard = (kept(f"sung:{key}", lambda: None) if key else None) or []
-    out = judge(title, artist, sec, marks, heard, own, by)
-    if file and not heard and (out["ways"] < 2 or not any(h.startswith("sound") for h in out["how"])) and not out.get("same"):
-        out = judge(title, artist, sec, marks, transcribe(voice or file, key, 3 if own else 6), own, by)
+        pieces = (kept(f"sung:{key}", lambda: None) if key else None) or []
+    look = lambda: judge(title, artist, sec, marks + layered(hits), [p[1] if isinstance(p, list) else p for p in pieces], own, by)
+    out, best, kin = look()
+    if voice and (edited or (out["ways"] < 2 and not out.get("same"))):  # an edit can hold several songs
+        hits = listen_apart(voice, key)
+        out, best, kin = look()
+    if file and not pieces and (out["ways"] < 2 or not any(h.startswith("sound") for h in out["how"])) and not out.get("same"):
+        pieces = transcribe(voice or file, key, 3 if own else 6)
+        out, best, kin = look()
+    out["parts"] = parts(out, best, kin, hits, pieces, timed, artist, card, title)
+    if file:
+        same_recording(out, best, kin, marks, file, key)
     return out
+
+
+def layered(hits):
+    """The hits on the voice alone and the music alone, counted as one listener each."""
+    got = {}
+    asked = Counter((h[1], h[0]) for h in hits)
+    for t, name, at, title, artist in hits:
+        g = got.setdefault((name, at, flat(title), flat(artist)), dict(at=f"{at} on the {name} alone", title=title, artist=artist, n=0, of=sum(k[0] == name for k in asked), back=""))
+        g["n"] += 1
+    return sorted(got.values(), key=lambda g: -g["n"])
+
+
+def parts(out, best, kin, hits, pieces, timed, artist, card, title):
+    """Every original heard in the mix, with where: the main song, and each other one the layers or the words give away."""
+    main = out if out["ways"] else None
+    lyric = sheet(best) if best else ""
+    at, groups = [], []
+    many_ = Counter((h[3], h[4]) for h in hits)
+    list(many.map(page_of, [dict(title=t, artist=w) for t, w in many_]))  # all at once; what comes back is kept
+    for (t, w), n in many_.most_common():
+        mine = [h for h in hits if (h[3], h[4]) == (t, w)]
+        m = dict(title=t, artist=w)
+        if core(t) == core(title) and same_who(w, artist):  # the mix itself, under its own name
+            continue
+        if main and fits(m, kin, lyric):
+            at += mine
+            continue
+        near = next((g for g in groups if core(t) in {core(x) for x in g["names"]}), None)
+        if not near and len(groups) < 12:
+            words = sheet(c) if (c := page_of(m)) else ""
+            near = next((g for g in groups if words and g["words"] and max(share(words, g["words"]), share(g["words"], words)) >= 0.35), None)
+            if not near:
+                near = dict(names=[], hits=[], words=words, m=m)
+                groups.append(near)
+        if near:
+            near["names"].append(t)
+            near["hits"] += mine
+    got = []
+    span = lambda l: (min(h[0] for h in l), max(h[0] for h in l) + 4) if l else (None, None)
+    if main:
+        a1, b1 = span([h for h in at if h[1] == "voice"] or at)
+        got.append(dict(title=main["title"], artist=main["artist"], sec=main["sec"], role="voice", **{"from": a1, "to": b1}, how=main["how"], sure=main["sure"]))
+    tagged = lambda g: any(len(core(x)) > 2 and core(x) in flat(card) for x in g["names"])
+    # one window alone is noise, and so are two that are far apart
+    beside = lambda l: any(0 <= y[0] - x[0] <= 15 for i, x in enumerate(l) for y in l[i + 1 :])
+    groups = [g for g in groups if beside(sorted(g["hits"])) or tagged(g)]
+
+    def trace(g):
+        page, by, _ = qq(g["m"]["title"], g["m"]["artist"])
+        return judge(g["m"]["title"], g["m"]["artist"], 0, [], [], page if len(grams(tokens(page))) >= 12 else "", by)
+
+    with ThreadPoolExecutor(4) as few:
+        traced = list(few.map(trace, groups))
+    for g, (r, b2, _) in zip(groups, traced):
+        n, tag = len(g["hits"]), tagged(g)
+        heard_on = {h[1] for h in g["hits"]}
+        voice = "voice" in heard_on
+        if r["ways"] and main and (core(r["title"]) == core(main["title"]) or max(share(sheet(b2), lyric), share(lyric, sheet(b2))) >= 0.35):
+            continue  # the main song under another name
+        first = r if r["ways"] else r.get("maybe") or dict(title=g["m"]["title"], artist=g["m"]["artist"], sec=(page_of(g["m"]) or {}).get("sec"))
+        edit = bool(re.search(EDITED, low(g["m"]["title"] + " " + g["m"]["artist"])))
+        role = "voice" if voice else "beat" if edit else "melody"
+        if role == "beat":  # another edit over the same beat: its beat is here, its song is not
+            first = dict(title=g["m"]["title"], artist=g["m"]["artist"], sec=(page_of(g["m"]) or {}).get("sec"))
+        sure = min(0.95, (0.5 if n == 1 else 0.6 if n < 4 else 0.8) + 0.15 * tag + 0.05 * (len({h[2] for h in g["hits"]}) > 1)) * (1 if r["ways"] else 0.7) * (0.6 if role == "beat" else 1)
+        there = {(h[0], h[1]) for h in at}
+        double = role != "beat" and sum((h[0], h[1]) in there for h in g["hits"]) > len(g["hits"]) / 2
+        sure *= 0.6 if double else 1
+        a1, b1 = span(g["hits"])
+        how = [f"sound: {n} windows of the {' and the '.join(sorted(heard_on, reverse=True))} alone name {' and '.join(dict.fromkeys(g['names'][:3]))}"]
+        how += ["the upload's own title names it"] * tag + [h for h in r["how"] if not h.startswith("name")]
+        how += ["heard in the same seconds as the main song: maybe only another name for it"] * double
+        got.append(dict(title=first["title"], artist=first["artist"], sec=first["sec"], role=role, **{"from": a1, "to": b1}, how=how, sure=round(sure, 2)))
+    for i, x in enumerate(got):  # two names that lead to one song are one part
+        for y in [y for y in got[i + 1 :] if core(y["title"]) == core(x["title"]) and y["role"] == x["role"]]:
+            x["from"], x["to"] = min(x["from"] or 0, y["from"]), max(x["to"] or 0, y["to"])
+            x["how"] += [h for h in y["how"] if h not in x["how"]]
+            x["sure"] = max(x["sure"], y["sure"])
+            got.remove(y)
+    # words that are not the main song's: from the clip's page, which has their times, or as written down
+    text = timed or [(p[0], p[1]) if isinstance(p, list) else (None, p) for p in pieces]
+    for _ in range(3):
+        if not lyric or not text:
+            break
+        known, run, runs = grams(tokens(lyric), 3), [], []
+        for t, l in text:
+            g3 = grams(tokens(l), 3)
+            if g3 and len(g3 & known) / len(g3) < 0.15:
+                run.append((t, l))
+            elif g3:
+                runs, run = runs + [(run, t)], []
+        run, end = max(runs + [(run, None)], key=lambda r: sum(len(tokens(l)) for _, l in r[0]))
+        left = [l for _, l in run]
+        if len(grams(tokens("\n".join(left)))) < 16:
+            break
+        b2, m2, _ = find(left, [], " ", "", 0)
+        text = [x for x in text if x not in run]
+        if b2 and m2 >= 0.35 and (line := sung("\n".join(left), sheet(b2))) and max(share(b2["lyric"], lyric), share(lyric, b2["lyric"])) < 0.35:
+            old = next((x for x in got if core(x["title"]) == core(b2["title"])), None)
+            why = f"words: {m2:.0%} of what is sung there is in its lyric" + (", by the clip's QQ Music page" if timed else "")
+            if old:
+                old["how"].append(why)
+                old["sure"] = max(old["sure"], 0.95)
+            else:
+                got.append(dict(title=b2["title"], artist=b2["artist"].replace("、", "/"), sec=b2["sec"], role="voice", **{"from": run[0][0] and round(run[0][0]), "to": end and round(end)}, line=line, how=[why], sure=0.8))
+    for n in joined(title):  # the title names the songs it joins: where nothing was heard of one, it is a lead
+        if not any(core(n) == core(x["title"]) or core(n) in core(x["title"]) for x in got):
+            r, b2, k2 = judge(n, "", 0, [], [], "", [])
+            lead = b2 and b2["first"] and core(b2["title"]) == core(n) and not re.search(EDITED + "|phonk", low(b2["title"]))
+            got.append(dict(title=n, artist=None, sec=None, role="voice", **{"from": None, "to": None}, how=["the mix's own title names it; whose song it is is not proven"], sure=0.3, **({"maybe": dict(title=b2["title"], artist=b2["artist"].replace("、", "/"), sec=b2["sec"])} if lead else {})))
+    for x in got:
+        if x["sure"] < 0.75:
+            x["uncertain"] = True
+    return got[:1] + sorted(got[1:], key=lambda x: x["from"] if x["from"] is not None else 1e9)  # the main song, then in order
+
+
+def recording(c):
+    """What anybody may hear of a recording: NetEase's own player link where it is given away, else Apple's half minute."""
+    for i in [c["id"]] if c.get("at") == "netease" else []:
+        try:
+            r = urlopen(Request(f"https://music.163.com/song/media/outer/url?id={i}.mp3", headers={"User-Agent": "Mozilla/5.0", "Referer": "https://music.163.com/"}), timeout=20)
+            if r.headers.get("content-type", "").startswith("audio"):
+                return samples(io.BytesIO(r.read()), 11025), "NetEase's file"
+        except Exception:
+            pass
+    q = f"{(names_in(c['title']) or [c['title']])[0]} {re.split(r'[/、,&]', c['artist'])[0]}"
+    said = lambda t: " ".join(tokens(t))  # its Taiwan shop writes 夠 for 够 and has what its China shop shows nobody
+    r = ask("apple", "https://itunes.apple.com/search?" + urlencode(dict(term=q, country="TW" if re.search(r"[\u4e00-\u9fff]", q) else "US", entity="song", limit=8)))
+    for x in (r or {}).get("results") or []:
+        if x.get("previewUrl") and said(core(x["trackName"])) == said(core(c["title"])) and abs(x["trackTimeMillis"] / 1000 - c["sec"]) <= 3 and any(said(w) in said(x["artistName"]) or said(x["artistName"]) in said(w) for w in who(c["artist"])):
+            try:
+                return samples(io.BytesIO(urlopen(x["previewUrl"], timeout=20).read()), 11025), "Apple's preview"
+            except Exception:
+                pass
+    return None, ""
+
+
+def alike(ours, theirs):
+    """The best match of 8 s pieces of theirs anywhere in ours, 1 being the very same sound; the middle one of three."""
+    n, m, got = 8 * 11025, 1 << (len(ours) + 8 * 11025).bit_length(), []
+    if len(ours) < n or len(theirs) < n:
+        return None
+    F = np.fft.rfft(ours, m)
+    e = np.concatenate([[0], np.cumsum(ours.astype("f8") ** 2)])
+    e = np.sqrt(np.maximum(e[n:] - e[:-n], 1e-9))
+    for f in (0.2, 0.5, 0.8):
+        x = theirs[int(f * (len(theirs) - n)) :][:n]
+        c = np.fft.irfft(F * np.conj(np.fft.rfft(x, m)), m)[: len(e)]
+        got.append(float(np.max(np.abs(c) / e) / (np.sqrt((x.astype("f8") ** 2).sum()) + 1e-9)))
+    return sorted(got)[1]
+
+
+def same_recording(out, best, kin, marks, file, key=""):
+    """Is the named recording the very file we have? Then it is no cleaner source. The release the listeners name is checked too."""
+    ours = []
+
+    def test(c):
+        def make():
+            x, src = recording(c)
+            if x is None:
+                return [None, ""]
+            if not ours:
+                ours.append(samples(file, 11025))
+            v = alike(ours[0], x)
+            return [None if v is None else round(v, 3), src]
+
+        return kept(f"same:{key}:{c['at']}:{c['id']}" if key else ":", make)
+
+    v, src = None, ""
+    if best and out["ways"]:
+        for c in sorted([c for c in kin if same_who(c["artist"], best["artist"]) and abs(c["sec"] - best["sec"]) <= 3 and c["at"] != "lrclib"], key=lambda c: c["at"] != "netease")[:2]:
+            v, src = test(c)
+            if v is not None:
+                break
+    out["same_recording"] = None if v is None else v > 0.95
+    if v is not None:
+        out["how"].append(f"recording: {v} alike with {src} (1 is the very same sound)")
+    # the release the listeners name; NetEase's first, whose file is the likelier to be open
+    clear = [m for m in marks if m["n"] >= max(2, m["of"] / 2) and not m["back"]]
+    top = next(iter(sorted(clear, key=lambda m: (m["at"] != "netease", -m["n"]))), None)
+    if top and best and not (same_who(top["artist"], best["artist"]) and core(top["title"]) == core(best["title"])) and (c := page_of(top)):
+        v, src = test(c)
+        out["release"] = dict(title=c["title"], artist=c["artist"], sec=c["sec"], same_recording=None if v is None else v > 0.95, alike=v)
+        if v is not None and v > 0.95 and out["same_recording"] is None and not same_who(c["artist"], best["artist"]):
+            out["same_recording"] = False
+            out["how"].append(f"recording: the file here is {c['artist']}'s release ({v} alike with {src}), not this one")
 
 
 def judge(title, artist, sec, marks, heard, own, by):
@@ -601,21 +852,10 @@ def judge(title, artist, sec, marks, heard, own, by):
     if not best:
         if clear:
             how.append("sound: " + "; ".join(f"{m['at']} {m['n']}/{m['of']} {m['title']} / {m['artist']}" for m in clear[:3]))
-        return dict(error="No original was found", sure=0, ways=0, how=how, heard=" ".join(heard)[:200])
-    kins = {core(c["title"]) for c in kin}
+        return dict(error="No original was found", sure=0, ways=0, how=how, heard=" ".join(heard)[:200]), None, []
     lyric = sheet(best)
 
-    def fits(m):
-        """Is what a listener named this same song? Two songs can share a name, so their words are compared where both have them."""
-        named = core(m["title"]) in kins or any(core(n) in kins for n in names_in(m["title"])) or named_after(m["title"], lyric)
-        if any(same_who(m["artist"], c["artist"]) and core(c["title"]) == core(m["title"]) for c in kin):
-            return True
-        l = next((c for c in netease(f"{m['title']} {m['artist']}") + kugou(f"{m['title']} {m['artist']}") if flat(c["title"]) == flat(m["title"]) and same_who(c["artist"], m["artist"]) and sheet(c)), None)
-        if l and len(tokens(l["lyric"])) > 30 and len(tokens(lyric)) > 30:
-            return max(share(l["lyric"], lyric), share(lyric, l["lyric"])) > (0.1 if named else 0.35)
-        return named
-
-    good = [m for m in clear if fits(m)]
+    good = [m for m in clear if fits(m, kin, lyric)]
     named = core(best["title"]) in {core(n) for n in names_in(title)}
     lined = named_after(title, lyric)
     # two windows of eight are thin: they count beside a name that fits, or beside another listener
@@ -669,10 +909,12 @@ def judge(title, artist, sec, marks, heard, own, by):
     out["sure"] = round((0.3, 0.8, 0.95, 0.98, 0.99)[min(ways, 4)] * (1 if first else 0.8), 2)
     if same_who(best["artist"], artist) and core(best["title"]) == core(title):
         out["same"] = True
+        if not edited and (l := sorted({c["at"] for c in kin if c["first"] and same_who(c["artist"], artist) and core(c["title"]) == core(title) and (not sec or abs(c["sec"] - sec) <= 3)})):
+            ways += 1
+            how.append(f"catalog: {' and '.join(l)} list this very song, singer and length as an original")
+            out["ways"], out["sure"] = ways, round((0.3, 0.8, 0.95, 0.98, 0.99)[min(ways, 4)], 2)
         if edited and not best["first"]:  # the search came back to the edit itself, which is no original
             ways = 0
-    if page >= 0.35 and much < 0.03 and len(tokens(text)) > 40 and not good:
-        out["audio"] = "the audio here is another song"
     out["ids"] = {c["at"]: c["id"] for c in reversed(kin) if same_who(c["artist"], best["artist"]) and abs(c["sec"] - best["sec"]) <= 3 and c["at"] != "lrclib"}
     others = {}  # 年轮 has two: the one who wrote it and the one it was written for
     for c in kin:
@@ -681,18 +923,10 @@ def judge(title, artist, sec, marks, heard, own, by):
     if others:
         out["others"] = list(others.values())[:3]
     if not ways:  # a name alone proves nothing: it is only a place to look
-        own_name = not out.get("same") and core(best["title"]) == core(title) and (len(tokens(core(title))) >= 3 or len(core(title)) >= 9)
+        own_name = edited and core(best["title"]) == core(title) and (len(tokens(core(title))) >= 3 or len(core(title)) >= 9)
         maybe = {k: out[k] for k in ("title", "artist", "sec")} if own_name or (lined and not out.get("same")) else None
-        return dict(error="Not proven", **({"maybe": maybe, "sure": 0.5 if lined else 0.3} if maybe else {"sure": 0}), ways=0, how=how, heard=" ".join(heard)[:200])
-    # a mix of two songs: what is left over is looked for once more
-    if text and much < 0.6 and ways:
-        g = grams(tokens(lyric))
-        left = [h for h in heard if (t := grams(tokens(h))) and len(t & g) / len(t) < 0.12 and len(t) > 12]
-        if left:
-            b2, m2, _ = find(left, [], " ", "", 0)
-            if b2 and m2 >= 0.4 and core(b2["title"]) != core(best["title"]) and share(b2["lyric"], lyric) < 0.35 and (l2 := sung("\n".join(left), b2["lyric"])):
-                out["also"] = dict(title=b2["title"], artist=b2["artist"].replace("、", "/"), sec=b2["sec"], line=l2)
-    return out
+        return dict(error="Not proven", **({"maybe": maybe, "sure": 0.5 if lined else 0.3} if maybe else {"sure": 0}), ways=0, how=how, heard=" ".join(heard)[:200]), best, kin
+    return out, best, kin
 
 
 # ---------------------------------------------------------------- run
@@ -723,7 +957,9 @@ def library(root):
     def one(s):
         t, (f, v) = time.time(), paths(s["key"])
         try:
-            r = origin(s["title"], s["artist"], s.get("sec") or 0, f, v, s["key"])
+            card = f"{lib}/src/{s['key']}.json"
+            card = json.load(open(card)).get("name") or "" if os.path.exists(card) else ""
+            r = origin(s["title"], s["artist"], s.get("sec") or 0, f, v, s["key"], card)
         except Exception as e:
             note(s["key"], "failed:", type(e).__name__, e)
             return
