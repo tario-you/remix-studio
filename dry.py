@@ -1,6 +1,8 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
 # dependencies = ["numpy", "soundfile", "audio-separator[cpu]==0.49.2", "numba>=0.61"]
+# [tool.uv]
+# override-dependencies = ["diffq ; sys_platform == 'never'"]  # it wants a compiler, and only other models use it
 # ///
 """dry.py SONGDIR [later]  -> the echo recorded with the voice moves out of vocals.pcm into its own layer, air.pcm.
 With later, the new files wait in SONGDIR/dry, for the server to put in place the next time the song is opened."""

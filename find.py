@@ -46,7 +46,8 @@ def score(e):
     return s + min(2, len(str(int(e.get("view_count") or 0))) / 5) - e["at"] * 0.05
 
 
-got, why = [], ""
+limited = lambda: "412" in why or "429" in why  # the site asks for a pause
+got, why = [], ""  # why: the last thing that went wrong; a pause asked for stays
 quiet = dict(quiet=True, no_warnings=True, noprogress=True, socket_timeout=20, retries=2, extract_flat=True, ignoreerrors=True)
 
 
@@ -91,13 +92,15 @@ if a.url:
 for name, where, ask in (("Bilibili", bilibili, both[:1]), ("Bilibili", bilibili, both[1:]), ("SoundCloud", soundcloud, both[:1]), ("NetEase", netease, both[:1]), ("YouTube", youtube, both[:1])):
     if a.url:
         break
+    if name == "Bilibili" and limited():
+        continue
     print(f"Looking on {name}", file=sys.stderr, flush=True)
     try:
         for i, e in enumerate(x for q in ask for x in where(q)):
             if e and (s := score({**e, "at": i})) is not None:
                 got.append((s, e["url"], e))
     except Exception as x:
-        why = str(x)
+        why = why if limited() else str(x)
     got.sort(key=lambda g: -g[0])
     if got and got[0][0] >= 7:
         break
@@ -120,14 +123,14 @@ def fetch(got, least, near=""):
                 print(json.dumps(dict(file=y.prepare_filename(r), url=r.get("webpage_url") or url, name=e.get("title"), by=e.get("channel") or e.get("uploader") or r.get("uploader"), sec=r.get("duration") or e.get("duration"), sure=round(s, 1), **({"near": near} if near else {})), ensure_ascii=False))
                 sys.exit(0)
         except Exception as x:
-            why = str(x)
+            why = why if limited() else str(x)
             shut = shut or "not a bot" in why  # it wants a person: leave it be, and look at the others
 
 
 fetch(got, 6.5)
 # A DJ's edit that no open site has: another DJ version of the same song, and if there is none, the song itself
 EDIT = r"dj|remix|mix|慢摇|摇|氛围|旋律|降调|降速|加速|动感|混搭|纯享|语录|女声|男声|温柔|0\.\d|1\.\d|x\b|版"
-if a.near and (re.search(EDIT, low(a.title)) or "dj" in low(a.artist)):
+if a.near and not limited() and (re.search(EDIT, low(a.title)) or "dj" in low(a.artist)):
     song = re.sub(r"[(（\[【|].*", "", a.title).strip() or a.title
     song = re.sub(r"(?i)\s*(dj|remix|版)+\s*$", "", song).strip()
     key = flat(song)
@@ -144,8 +147,8 @@ if a.near and (re.search(EDIT, low(a.title)) or "dj" in low(a.artist)):
                     if dj == near.startswith("another"):
                         l.append((10 - i * 0.3 + min(3, len(str(int(e.get("view_count") or 0))) / 2) + (1 if f"《{song}" in t else 0), e["url"], e))
             except Exception as x:
-                why = str(x)
+                why = why if limited() else str(x)
         fetch(sorted(l, key=lambda g: -g[0]), 0, near)
-print(json.dumps(dict(error="No original recording of this song was found" if not why else "The song was found but could not be downloaded"), ensure_ascii=False))
+print(json.dumps(dict(error="No original recording of this song was found" if not why else "The song was found but could not be downloaded", **({"limited": True} if limited() else {})), ensure_ascii=False))
 print(why[:300], file=sys.stderr)
 sys.exit(1)
