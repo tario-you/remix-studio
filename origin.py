@@ -1330,7 +1330,7 @@ def library(root):
             note(f"{len(now)}/{len(songs)} {time.time() - t:.0f}s {s['title']} | {s['artist']!r} -> {r.get('title') or r.get('error')} | {r.get('artist', '')} {r.get('ways', '-')} ways {r.get('sure', '')}")
 
     # songs with no audio only need looking up, so they go beside the ones that are listened to
-    with ThreadPoolExecutor(2) as ex, ThreadPoolExecutor(2) as ex2:  # the Mac is shared
+    with ThreadPoolExecutor(1) as ex, ThreadPoolExecutor(1) as ex2:  # the Mac is shared, and a narrow job gets its turn sooner
         for s in todo:
             (ex if paths(s["key"])[0] else ex2).submit(one, s)
     now = json.load(open(out))
