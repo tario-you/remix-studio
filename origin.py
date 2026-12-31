@@ -18,6 +18,7 @@ for k in ("VECLIB_MAXIMUM_THREADS", "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS"):
 import argparse, asyncio, base64, fcntl, glob, hashlib, html, io, json, math, random, re, sqlite3, subprocess, sys, tempfile, threading, time, unicodedata, wave
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -71,22 +72,30 @@ def syllable(p):
     return p
 
 
+@lru_cache(8192)
 def tokens(text):
     out = []
     for w in re.findall(r"[\u4e00-\u9fff]+|[a-zа-яё\u00c0-\u024f']+|[\u3040-\u30ff\uac00-\ud7af\u0e00-\u0e7f]|\d+", low(text)):
         out += [syllable(p) for p in lazy_pinyin(w)] if "\u4e00" <= w[0] <= "\u9fff" else [w.strip("'")]
-    return [t for t in out if t]
+    return tuple(t for t in out if t)
 
 
+@lru_cache(8192)
 def grams(t, n=4):
     # a run said over and over (啊啊啊啊, la la la la) says nothing about which song it is
-    return {tuple(t[i : i + n]) for i in range(len(t) - n + 1) if len(set(t[i : i + n])) > n // 2}
+    return {t[i : i + n] for i in range(len(t) - n + 1) if len(set(t[i : i + n])) > n // 2}
 
 
 def share(heard, sheet):
     """How much of what is heard is in the sheet: 0 to 1."""
     h, s = grams(tokens(heard)), grams(tokens(sheet))
     return len(h & s) / len(h) if h and s else 0.0
+
+
+def named_after(title, sheet):
+    """Is the clip named after a line of this lyric? 我能嘤嘤嘤也能冷冰冰 is one of 恋爱吗弟弟."""
+    s = " ".join(tokens(sheet))
+    return any(len(set(t := tokens(n))) >= 6 and " ".join(t) in s for n in [title] + names_in(title))
 
 
 def sung(heard, sheet):
@@ -303,7 +312,7 @@ def kugou_hears(x8):
 NODE = """import {createInterface} from 'node:readline'; const {neteaseName} = await import(process.argv[2]);
 for await (const l of createInterface({input: process.stdin})) { const {i, pcm} = JSON.parse(l);
 neteaseName(Buffer.from(pcm, 'base64')).catch(() => null).then(r => console.log(JSON.stringify({i, r}))) }"""
-node, waits, nl, two = None, {}, threading.Lock(), threading.Semaphore(2)  # more at once and it runs out of its own time
+node, waits, nl, two = None, {}, threading.Lock(), threading.Semaphore(3)  # more at once and it runs out of its own time
 
 
 def netease_hears(x8):
@@ -368,21 +377,24 @@ def shazam_hears(clips):
     return out
 
 
-many = ThreadPoolExecutor(12)
+many = ThreadPoolExecutor(24)
 
 
-def listen(x16, key=""):
+def listen(path, key=""):
     """What the listeners name over the song: [{"at","title","artist","n","of"}], the most often named first."""
 
     def make():
-        n, x8 = len(x16) / 16000, resample(x16, 2)
+        x8 = samples(path, 8000)
+        n = len(x8) / 8000
         starts = [n * (i + 0.5) / 8 for i in range(8)] if n > 40 else [max(0, n * (i + 0.5) / 4 - 2) for i in range(4)]
         clips = [x8[int(s * 8000) :][:32000] for s in starts]
-        jobs = [many.submit(f, c) for c in clips for f in (kugou_hears, netease_hears)]
-        tally(got := {}, [j.result() for j in jobs], len(clips))
+        k, m = [many.submit(kugou_hears, c) for c in clips], [many.submit(netease_hears, c) for c in clips[::2]]
+        tally(got := {}, [j.result() for j in k], len(clips))
+        tally(got, [j.result() for j in m], len(clips[::2]))
         most = lambda: max((g["n"] for g in got.values()), default=0)
         if most() < 2:  # not in the Chinese catalogs
-            tally(got, shazam_hears([x16[int(s * 16000) :][: 12 * 16000] for s in starts[1::3]]), len(starts[1::3]))
+            x16 = samples(path, 16000) if rest.get("shazam", 0) < time.time() else []
+            tally(got, shazam_hears([x16[int(s * 16000) :][: 12 * 16000] for s in starts[1::3]]) if len(x16) else [], len(starts[1::3]))
         # a sped-up copy of a song no catalog holds: ask again with it slowed back, with and without its pitch
         if most() < 2:
             back = [("pitch", r, resample(c, r)) for r in (0.95, 0.9, 0.85, 0.8) for c in clips[1:7:2]] + [("speed", r, stretch(c, 8000, r)) for r in (0.95, 0.9, 0.85, 0.8) for c in clips[1:7:2]]
@@ -404,7 +416,7 @@ HEARD = 0.2  # another song's lyric holds under 0.05 of what is heard, by chance
 model, speech = None, ThreadPoolExecutor(1)  # the model stays on the thread it was loaded on
 
 
-def transcribe(x16, key=""):
+def transcribe(path, key="", most=6):
     """What is sung, one piece of at most 20 s to a line. One speech model at a time, on the processor: the screen stays smooth."""
 
     def make():
@@ -418,9 +430,9 @@ def transcribe(x16, key=""):
                 from mlx_audio.stt.utils import load_model
 
                 model = load_model("mlx-community/SenseVoiceSmall")
-            size, out = 20 * 16000, []
+            x16, size, out = samples(path, 16000), 20 * 16000, []
             loud = {i: float(np.sqrt((x16[i : i + size] ** 2).mean())) for i in range(0, len(x16) - 3 * 16000, size)}
-            for i in sorted(sorted(loud, key=lambda i: -loud[i])[:6]):  # two minutes hold every verse and chorus of an edit
+            for i in sorted(sorted(loud, key=lambda i: -loud[i])[:most]):  # two minutes hold every verse and chorus of an edit
                 p = x16[i : i + size]
                 if loud[i] > 0.004:
                     out.append(re.sub(r"<\|[^|]*\|>", "", model.generate(mx.array(p), verbose=False).text).strip())
@@ -533,21 +545,25 @@ def find(heard, marks, title, artist, sec):
 
 
 def origin(title, artist, sec=0, file="", voice="", key=""):
-    marks, heard, x = [], [], None
-    if file:
-        load = {}
-        song = lambda p: load.setdefault(p, samples(p, 16000)) if p not in load else load[p]
-        marks = (kept(f"heard:{key}", lambda: None) if key and db else None) or listen(song(file), key)
-        heard = (kept(f"sung:{key}", lambda: None) if key and db else None) or transcribe(song(voice or file), key)
-    heard = [h for h in heard if len(tokens(h)) >= 5]
+    marks, heard, edited = [], [], bool(re.search(EDITED, low(title + " " + artist)))
     own, by = qq(title, artist)
     if len(tokens(own)) < 12:
         own = ""
+    if file:
+        marks = (kept(f"heard:{key}", lambda: None) if key and db else None) or listen(file, key)
+        # a song the catalogs mark as an original, heard under that very name and singer, needs no words written down
+        mine = lambda x: core(x["title"]) == core(title) and same_who(x["artist"], artist)
+        q = f"{(names_in(title) or [title])[0]} {artist.split(chr(10))[0]}"
+        known = not edited and any(m["n"] >= 4 and mine(m) for m in marks) and any(c["first"] and mine(c) for c in kugou(q) + netease(q))
+        if not known:
+            heard = (kept(f"sung:{key}", lambda: None) if key and db else None) or transcribe(voice or file, key, 3 if own else 6)
+    heard = [h for h in heard if len(tokens(h)) >= 5]
     best, much, kin = find(own.split("\n") if own else heard, marks, title, artist, sec)
-    if own and heard and (not best or much < 0.3):  # its page says something else than is sung
+    if own and heard and (not best or much < 0.3 or share("\n".join(heard), sheet(best)) < 0.05):  # its page says something else than is sung
         b2, m2, k2 = find(heard, marks, title, artist, sec)
-        if m2 >= 0.2:
-            best, much, kin = b2, m2, k2
+        # what is sung decides, unless the audio is plainly some other song than the one asked for
+        if b2 and m2 >= 0.15 and (not best or much < 0.3 or core(b2["title"]) in {core(n) for n in names_in(title)} or named_after(title, sheet(b2))):
+            best, much, kin, own, by = b2, m2, k2, "", []
     how, ways = [], 0
     # the sound: a window alone is noise
     clear = [m for m in marks if m["n"] >= 2]
@@ -559,10 +575,14 @@ def origin(title, artist, sec=0, file="", voice="", key=""):
     lyric = sheet(best)
 
     def fits(m):
-        if core(m["title"]) in kins or any(core(n) in kins for n in names_in(m["title"])):
+        """Is what a listener named this same song? Two songs can share a name, so their words are compared where both have them."""
+        named = core(m["title"]) in kins or any(core(n) in kins for n in names_in(m["title"])) or named_after(m["title"], lyric)
+        if any(same_who(m["artist"], c["artist"]) and core(c["title"]) == core(m["title"]) for c in kin):
             return True
-        l = next((c for c in netease(f"{m['title']} {m['artist']}") + kugou(f"{m['title']} {m['artist']}") if flat(c["title"]) == flat(m["title"]) and same_who(c["artist"], m["artist"])), None)
-        return bool(l and lyric and max(share(sheet(l), lyric), share(lyric, l["lyric"])) > 0.35)
+        l = next((c for c in netease(f"{m['title']} {m['artist']}") + kugou(f"{m['title']} {m['artist']}") if flat(c["title"]) == flat(m["title"]) and same_who(c["artist"], m["artist"]) and sheet(c)), None)
+        if l and len(tokens(l["lyric"])) > 30 and len(tokens(lyric)) > 30:
+            return max(share(l["lyric"], lyric), share(lyric, l["lyric"])) > (0.1 if named else 0.35)
+        return named
 
     good = [m for m in clear if fits(m)]
     if good:
@@ -585,15 +605,19 @@ def origin(title, artist, sec=0, file="", voice="", key=""):
         how.append("its QQ Music page: " + " and ".join(([f"{page:.0%} of its lyric is this song's"] if page >= 0.35 else []) + ([f"written by {', '.join(both[:3])}, as this song"] if both else [])))
     if core(best["title"]) in {core(n) for n in names_in(title)}:
         how.append("name: the clip's own name without the edit's words")
+    lined = named_after(title, lyric)
+    if lined:
+        how.append("name: the clip is named after a line of its lyric")
     first = sorted({c["at"] for c in kin if c["first"] and same_who(c["artist"], best["artist"])})
     if any(c["of"] and same_who(c["of"]["artist"], best["artist"]) for c in kin):
         first.append("a cover's credit")
     how.append(("first recording: " + " and ".join(first) + " say so") if first else "first recording: no catalog says whose it is")
-    edited = bool(re.search(EDITED, low(title)))
     out = dict(title=re.sub(r"\s+", " ", best["title"]).strip(), artist=best["artist"].replace("、", "/"), sec=best["sec"], line=line, how=how, ways=ways)
-    out["sure"] = round((0.4, 0.8, 0.95, 0.98)[ways] * (1 if first else 0.8) * (1 if ways or line or core(best["title"]) == core(title) else 0.5), 2)
+    out["sure"] = round((0.4, 0.8, 0.95, 0.98)[ways] * (1 if first else 0.8) * (1.4 if lined and not ways else 1 if ways or line or core(best["title"]) == core(title) else 0.5), 2)
     if same_who(best["artist"], artist) and not edited and core(best["title"]) == core(title):
         out["same"] = True
+    if page >= 0.35 and much < 0.03 and len(tokens(text)) > 40 and not good:
+        out["audio"] = "the audio here is another song"
     out["ids"] = {c["at"]: c["id"] for c in reversed(kin) if same_who(c["artist"], best["artist"]) and abs(c["sec"] - best["sec"]) <= 3 and c["at"] != "lrclib"}
     # a mix of two songs: what is left over is looked for once more
     if text and much < 0.6 and ways:
@@ -648,7 +672,7 @@ def library(root):
             os.replace(out + ".new", out)
             note(f"{len(now)}/{len(songs)} {time.time() - t:.0f}s {s['title']} | {s['artist']!r} -> {r.get('title') or r.get('error')} | {r.get('artist', '')} {r.get('ways', '-')} ways {r.get('sure', '')}")
 
-    with ThreadPoolExecutor(4) as ex:
+    with ThreadPoolExecutor(6) as ex:
         list(ex.map(one, todo))
     now = json.load(open(out))
     n = Counter(r.get("ways", "none found") for r in now.values())
