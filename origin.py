@@ -1353,7 +1353,7 @@ def library(root):
         except Exception as e:
             note(s["key"], "failed:", type(e).__name__, e)
             return
-        if not f or (s["key"] in swapped and not kept(f"heard:{s['key']}", list)):
+        if not f or (s["key"] in swapped and not any(kept(f"{x}:{s['key']}", list) for x in ("heard", "sung", "apart"))):
             r["how"] = ["no audio: by its name only"] + r.get("how", [])
         elif f == v:
             pass  # only the layers are left, so its own length is not known
