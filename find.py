@@ -210,7 +210,7 @@ if a.near and telling and not limited() and (re.search(EDIT, low(a.title)) or "d
                         continue
                     dj = bool(re.search(r"dj|remix|慢摇|氛围|旋律|降调|0\.\d+x|1\.\d+x|倍速", t))
                     if dj == near.startswith("another"):
-                        l.append((10 - i * 0.3 + min(3, len(str(int(e.get("view_count") or 0))) / 2) + (1 if f"《{song}" in t else 0), e["url"], e))
+                        l.append((10 - i * 0.3 + min(3, len(str(int(e.get("view_count") or 0))) / 2) + (1 if f"《{song}" in t else 0) + (9 if n >= 0.7 * (a.sec or 0) else 0), e["url"], e))  # a whole one before a clip
             except Exception as x:
                 why = why if limited() else str(x)
         fetch(sorted(l, key=lambda g: -g[0]), 0, near)
