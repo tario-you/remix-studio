@@ -11,7 +11,8 @@ band DIR   where the band of an original plays in the mix (DIR/band.json): its m
            voices. Where it does it fits 0.55 to 0.96, elsewhere 0.35 to 0.45
 find DIR   the sounds (DIR/out/KEY): little-sounds.json, [{id, t: its name, at: [[from, to] ...] in seconds of the DJ's file, file, sure}], and
            each sound cut out, little/ID.flac. DIR/heard.json, if it is there, names odd sounds heard once, like a coin: {KEY: [{t, at:
-           [from, to], layer, sure}]}; find looks for every other place where that very recording plays
+           [from, to], layer, sure}]}; find looks for every other place where that very recording plays, or takes those of "also", for one that
+           comes back changed. "lo" is the lowest pitch to keep in the cut
 put DIR    what was found into songs/, the json last
 A mix repeats itself every bar. What comes back at the same place of the bars around is the beat; what does not is a little sound. Its shape
 names it: hiss that grows into a hit is a riser, hiss that starts on a hit, bright, and dies away is a crash."""
@@ -343,7 +344,8 @@ class Mix:
         m.own = np.ones_like(full) if m.twin else djs(W, k, full)
         m.P = full * m.own
         m.E, m.all, m.layers = fresh(m.P, m.secs), full, {}
-        m.ref = db(ndimage.uniform_filter1d(full[:, F > 150].sum(1), 800))  # how loud the music is around
+        ref = db(ndimage.uniform_filter1d(full[:, F > 150].sum(1), 800))  # how loud the music is around
+        m.ref = np.maximum(ref, np.percentile(ref, 95) - 25)  # where only a voice is left, its crumbs are no sounds
         f = db(m.P[:, F > 1500].sum(1))
         m.jump = np.maximum(f - ndimage.shift(ndimage.maximum_filter1d(f, 5), 4, cval=-99), 0)  # how suddenly it gets louder up high
 
@@ -425,7 +427,8 @@ class Mix:
         hi = np.flatnonzero((F > 3000) & (F < 12000))
         q = ndimage.percentile_filter(np.array([np.median(m.P[:, j], 1) for j in np.array_split(hi, 16)]).T, 35, (w, 1)).sum(1) * len(hi) / 16
         tot = ndimage.uniform_filter1d(m.P[:, hi].sum(1), w)
-        heard = lambda s: (db(q[s]) - m.ref[s]).mean() > -28 or q[s].sum() > 0.1 * tot[s].sum()  # fainter than that nobody hears it
+        loud = db(q) - m.ref
+        heard = lambda s: loud[s].mean() > (-28 if q[s].sum() < 0.1 * tot[s].sum() else -36)  # fainter than that nobody hears it
         out = [e for e in out if heard(slice(e["a"], e["b"]))]
         falls = m.slides()  # the riser stops where the fall begins
         for f in falls:
@@ -578,7 +581,9 @@ def entries(m):
         out.append(dict(kind=kind, at=[(e["a"], e["b"]) for e in sorted(ev, key=lambda e: e["a"])], best=best, layer=layer, **more))
 
     for h in m.heard:
-        add("heard", again(m, h), dict(a=int(h["at"][0] * 100), b=int(h["at"][1] * 100)), h["layer"], t=h["t"], sure=h["sure"])
+        own = dict(a=int(h["at"][0] * 100), b=int(h["at"][1] * 100))
+        also = [own] + [dict(a=int(a * 100), b=int(b * 100)) for a, b in h["also"]] if "also" in h else again(m, h)
+        add("heard", also, own, h["layer"], t=h["t"], sure=h["sure"], lo=h.get("lo", 0))
     H, loudest = m.mine(m.hiss(), 2500), lambda e: e.get("loud", 0)
     for kind in ("riser", "crash", "fall", "rise", "whoosh"):
         ev = [e for e in H if e["kind"] == kind]
@@ -671,7 +676,8 @@ def covered(m, out):
                 on[n][a:b] = True
     en = {n: m.part(n)[:, F > 60].sum(1) for n in ("drums", "bass", "other")}
     now, all_ = m.E[:, F > 1000].sum(1), m.all[:, F > 1000].sum(1)
-    new = ndimage.uniform_filter1d(np.minimum(now / (ndimage.uniform_filter1d(all_, 800) + 1e-12), now / (all_ + 1e-12) * 2), 15) > 0.4
+    mean = ndimage.uniform_filter1d(all_, 800)
+    new = ndimage.uniform_filter1d(np.minimum(now / np.maximum(mean, np.percentile(mean, 95) / 300), now / (all_ + 1e-12) * 2), 15) > 0.4
     left = new & ~ndimage.binary_dilation(on["new"], np.ones(31))
     return sum(en[n][on[n]].sum() for n in en) / (sum(v.sum() for v in en.values()) + 1e-9), 1 - left.sum() / max(1, new.sum()), [(a / 100, b / 100) for a, b in spans(left, 20, 12)]
 
@@ -685,12 +691,13 @@ def cut(m, e):
     else:
         a, b = max(0, a - 2), min(m.T, b + 15)
     a0, b0 = max(0, a - 40), min(m.T, b + 40)
-    x, G = m.sound(e["layer"], a0, b0), m.own[a0:b0]
+    x, G = m.sound(e["layer"], a0, b0), m.own[a0:b0].copy()
     if "over" in e["best"]:
         P = m.P[a0:b0]
         H = np.minimum(ndimage.percentile_filter(P, 35, (1, 61)), P)
         G = G * ndimage.percentile_filter(H, 35, (int(m.b) | 1, 1)) / (P + 1e-12) * 1.5
         G[:, F < 500] = 0
+    G[:, F < e.get("lo", 0)] = 0
     G, y = np.sqrt(np.clip(G, 0, 1)).T, []
     for c in x.T:
         Z = signal.stft(c, SR, "hann", N, N - HOP)[2]
