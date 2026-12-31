@@ -324,18 +324,18 @@ def place(d, out):
     it: a better find comes beside it, under a name of its own."""
     os.makedirs(out, exist_ok=True)
     card, old, name = read(f"{d}/card.json"), read(f"{out}/card.json"), {}
-    good = lambda c: (("split", "subtract", "acapella").index(c.get("voice", "split")), len([t for t in c.get("stems", []) if t["kind"] != "orig-as-first-listed"]), bool(c.get("orig")))
+    good = lambda c: (("split", "subtract", "acapella").index(c.get("voice", "split")), len([t for t in c.get("stems", []) if t["kind"] != "orig-as-first-listed"]), "rough" in c, bool(c.get("orig")))
     if old.get("ready") and good(card) <= good(old):
         shutil.rmtree(d)
         write(f"{out}/card.json", old | dict(missed=card.get("missed", []), seen=card["seen"]))
         return old
-    for t in [card["orig"] or {}] + card["stems"]:
+    for t in [card["orig"] or {}] + card["stems"] + [card.get("rough", {})]:
         if t:
             stem, ext = os.path.splitext(t["file"])
             free = next(x for x in [stem + ext] + [f"{stem}-{n}{ext}" for n in range(2, 99)] if not os.path.exists(f"{out}/{x}"))
             os.replace(f"{d}/{t.pop('came')}", f"{out}/{free}")
             name[t["file"]] = t["file"] = free
-    for t in card["stems"]:
+    for t in card["stems"] + [card.get("rough", {})]:
         if "made" in t:
             t["made"] = " ".join(name.get(w, w) for w in t["made"].split())
     write(f"{out}/card.json", card | dict(ready=True))

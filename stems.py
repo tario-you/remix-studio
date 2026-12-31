@@ -8,6 +8,7 @@ stems.py --title T --artist A [--sec LENGTH] [--mix OUR_COPY] --out DIR  one son
 Writes card.json, and voice.flac where the original minus its instrumental is a stem, into the folder it measured; gather.py
 puts the files that won in place, as orig.*, inst.* and each other real stem under its own name. card.stems lists them;
 card.voice is the proven best way to the voice: "acapella", "subtract" (use voice.flac) or "split" (nothing real was found).
+card.rough is a voice with too much of the band left in it to be called a stem, -8 to -15 dB.
 Nothing is taken at its word: every file is lined up with the original and measured, and the original itself with the label's
 own 30-second sample. What a splitter made is named as that and not kept."""
 
@@ -164,6 +165,11 @@ def judge(d):
                 card["stems"].append(dict(file=f, kind=kind, made=f"{a['file']} minus {b['file']}", came=f, **{k: a[k] for k in ("url", "title", "by", "sec")}, top_hz=h["reach_hz"], real=True, left_db=h["left_db"], after_db=h["after_db"]))
             else:
                 b |= dict(cancels=False, why=h["why"])
+        # real, but with some of the band still in it: not a stem, and said to be so, yet the singer's own voice, not a splitter's
+        if a and b and a is card["orig"] and not b["cancels"] and "rough" not in card and not any(t["file"] == "voice.flac" for t in card["stems"]):
+            h = voice(f"{d}/{a['came']}", f"{d}/{b['came']}", f"{d}/voice-rough.flac")
+            if h.get("left_db", 0) < -8:
+                card["rough"] = dict(file="voice-rough.flac", came="voice-rough.flac", made=f"{a['file']} minus {b['file']}", **{k: h[k] for k in ("left_db", "left_by_hz", "after_db", "phase")})
     card["voice"] = "acapella" if any(t["kind"] == "lead-voice" and "made" not in t for t in card["stems"]) else "subtract" if any(t["file"] == "voice.flac" for t in card["stems"]) else "split"
     if job["missed"]:
         card["missed"] = job["missed"]  # sites that did not answer: worth asking again

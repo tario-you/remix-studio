@@ -272,7 +272,7 @@ def voice(orig, inst, out):
     how |= dict(left_db=d(sums["left"], sums["a"]), left_by_hz={str(f): round(d(*v)) for f, v in by.items()}, after_db=d(sums["after"], sums["a"]), reach_hz=int(round(top * BASE, -2)))
     if how["stem"]:
         how |= verdict(how["left_db"])
-    sf.write(out, np.clip(x, -1, 1), SR, subtype="PCM_24")
+    sf.write(out, np.clip(x, -1, 32767 / 32768), SR, subtype="PCM_16")
     return how | dict(file=out)
 
 
