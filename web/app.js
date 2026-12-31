@@ -1,4 +1,5 @@
 import { songLibrary } from './library.js';
+import { lyricPanel } from './lyrics.js';
 import { TRACKS, T, SR, FPS, Assets, Player, renderMix, barSec, variant, linked, recorded } from './engine.js';
 import { FEELS, feel, stutter, unstutter, putFx, beat } from './remix.js';
 import { layout, paint, overlay, barAt, xOf, rows, rollPat, sung } from './view.js';
@@ -54,6 +55,7 @@ const DOCK = 340,
   docked = () => S.panel && innerWidth >= 1000, // wide windows keep the panel at the side, narrow ones give it a tab
   measure = () => {
     const w = innerWidth - (docked() ? DOCK : 0);
+    document.documentElement.style.setProperty('--dock', docked() ? `${DOCK}px` : '0px');
     L = layout(w, innerHeight, false, S.p, innerWidth < 1000);
     if (!L[S.tab]) S.tab = L.hear ? 'hear' : 'roll';
     place();
@@ -237,6 +239,7 @@ const newId = () => `u${Date.now().toString(36)}${Math.floor(Math.random() * 1e4
 async function open(song) {
   await Promise.all([loadShots(), keys.load(), beats.load()]);
   S.side ??= 'stems';
+  lyrics.opened();
   player?.stop();
   id = song;
   const b = `songs/${id}`;
@@ -651,6 +654,7 @@ const sides = (el) => {
   const w = el('div', 'sides');
   for (const [k, l] of [
     ['stems', 'Stems'],
+    ['lyrics', 'Lyrics'],
     ['clips', 'DJ clips'],
     ['keys', 'Keyboards'],
     ['beats', 'TikTok beats'],
@@ -768,6 +772,7 @@ function list() {
   if (S.side === 'keys') return keys.list(n);
   if (S.side === 'beats') return beats.list(n);
   if (S.side === 'stems') return stems.list(n);
+  if (S.side === 'lyrics') return lyrics.list(n);
   const el = (t, c, x) => {
     const e = document.createElement(t);
     if (c) e.className = c;
@@ -1055,6 +1060,7 @@ const library = songLibrary({
   box: $('#library'),
   silent,
   say,
+  lyrics: { show: (...a) => lyrics.show(...a) },
   pause: () => {
     hush();
     keys.stop();
@@ -1063,6 +1069,31 @@ const library = songLibrary({
   },
 });
 const songs = () => library.toggle();
+const lyrics = lyricPanel({
+  mk,
+  J,
+  sides,
+  library,
+  open: (k) => {
+    library.hide();
+    open(k);
+  },
+  id: () => id,
+  title: () => S.song?.title || '',
+  // the second of the open song that her voice is at, where the remix is playing
+  remixAt: () => {
+    if (!S.playing || !S.p) return null;
+    const b = player.pos,
+      c = S.p.clips.find((c) => c.tr === 'vocals' && c.src != null && b >= c.at && b < c.at + c.len);
+    return c && !S.p.tracks.vocals.mute ? S.song.t0 + ((c.src + b - c.at) * 240) / S.song.bpm : null;
+  },
+  redraw: () => {
+    S.side = 'lyrics';
+    if (!S.panel) S.panel = true;
+    size();
+    list();
+  },
+});
 
 // ---- hands on
 const at = (e) => {

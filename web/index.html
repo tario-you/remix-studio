@@ -125,7 +125,8 @@
       }
       #library {
         position: fixed;
-        inset: 50px max(20px, 50vw - 390px) 20px;
+        inset: 50px max(var(--dock, 0px) + 10px, 50vw - 390px) 20px auto;
+        width: min(780px, 100vw - var(--dock, 0px) - 20px);
         background: #262e34;
         border-radius: 8px;
         box-shadow: 0 12px 60px #000c;
@@ -156,6 +157,81 @@
         text-align: right;
         color: #a3b0b8;
         font-weight: 600;
+      }
+      :is(#sounds, #library) mark {
+        background: none;
+        color: #ff9d3c;
+      }
+      #library .line {
+        display: block;
+        min-height: 0;
+        margin-top: 3px;
+        padding: 2px 0;
+        background: none;
+        color: #ff9d3c;
+        font-weight: 500;
+        text-align: left;
+      }
+      #library .line i {
+        margin-right: 6px;
+        font-style: normal;
+        font-size: 9px;
+      }
+      #lyrics .who {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 4px 0 2px;
+      }
+      #lyrics .who b {
+        flex: 1;
+      }
+      #lyrics .lead {
+        margin: 0 0 10px;
+      }
+      #lyrics .ln {
+        display: flex;
+        gap: 10px;
+        width: calc(100% + 16px);
+        min-height: 0;
+        margin: 0 -8px;
+        padding: 6px 8px;
+        background: none;
+        color: #d5dde2;
+        font-size: 14px;
+        font-weight: 500;
+        line-height: 1.4;
+        text-align: left;
+      }
+      #lyrics .ln:hover {
+        background: #323c43;
+      }
+      #lyrics .ln i {
+        flex: 0 0 30px;
+        padding-top: 2px;
+        color: #7f8d96;
+        font-style: normal;
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+      }
+      #lyrics .ln.h span {
+        color: #93a1aa;
+      }
+      #lyrics .ln.lit,
+      #lyrics .ln.lit span {
+        color: #ff9d3c;
+        font-weight: 700;
+      }
+      #lyrics .found {
+        margin-bottom: 14px;
+      }
+      #lyrics .found .name {
+        min-height: 0;
+        padding: 4px 0;
+        background: none;
+        color: #fff;
+        font-size: 13.5px;
+        text-align: left;
       }
       #library .parts {
         flex-basis: 100%;

@@ -161,7 +161,10 @@ const LIB = path.join(SONGS, '_library'),
     fs
       .readdirSync(SONGS)
       .filter((s) => fs.existsSync(path.join(SONGS, s, 'song.json')))
-      .map((s) => ({ id: s, title: read(path.join(SONGS, s, 'song.json'), {}).title })),
+      .map((s) => {
+        const x = read(path.join(SONGS, s, 'song.json'), {});
+        return { id: s, title: x.title, start: best(x), sung: fs.existsSync(path.join(SONGS, s, 'lyrics.json')) };
+      }),
   MISSING = path.join(LIB, 'missing.json'),
   keep = () => {
     fs.mkdirSync(LIB, { recursive: true });
@@ -223,6 +226,58 @@ function voice(id, use) {
     if (/^[\d.]+_-?[\d.]+_-?[\d.]+$/.test(f) || f === 'tuned' || f === 'takes')
       fs.rmSync(path.join(d, f), { recursive: true, force: true });
 }
+// Every song's lyrics, kept in memory and read again when one changes. What is typed is looked for as it is written, then by
+// how it sounds: in pinyin, or in characters that sound the same, because some lines are only written down by ear.
+const sheets = new Map(),
+  spoken = new Map(); // a character -> its pinyin, learned from the lyrics themselves
+const fold = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+const WORDS = /[\u3400-\u9fff]|[\u3040-\u30ff]|[\uac00-\ud7af]|[a-z0-9à-ÿ]+(?:'[a-z]+)?/g;
+function sung() {
+  const have = new Set();
+  for (const { id, title } of ready()) {
+    const f = path.join(SONGS, id, 'lyrics.json'),
+      at = fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs;
+    if (!at) continue;
+    have.add(id);
+    if (sheets.get(id)?.at === at) continue;
+    const lines = read(f, {}).lines || [];
+    for (const l of lines) {
+      l.f = fold(l.t);
+      l.g = l.s ? fold(l.s) : l.f;
+      l.q = fold(l.p);
+      const w = (l.s || l.t).toLowerCase().replace(/’/g, "'").match(WORDS) || [],
+        p = l.p.split(' ');
+      if (w.length === p.length) w.forEach((c, i) => /[\u3400-\u9fff]/.test(c) && spoken.set(c, p[i]));
+    }
+    sheets.set(id, { at, title, lines });
+  }
+  for (const k of sheets.keys()) if (!have.has(k)) sheets.delete(k);
+  return sheets;
+}
+function inLyrics(text) {
+  const q = fold(text),
+    all = sung(),
+    look = (key, q) => {
+      const out = [];
+      for (const [id, { title, lines }] of all) {
+        const l = [];
+        lines.forEach((x, i) => {
+          // in one line, or begun in it and ended in the next
+          const a = key(x),
+            b = lines[i + 1] && lines[i + 1].a - x.b < 4 ? key(lines[i + 1]) : '';
+          if (a.some((s) => s.includes(q)) || (b && a.some((s, k) => (s + b[k]).includes(q) && !b[k].includes(q))))
+            l.push({ i, a: x.a, b: x.b, t: x.t, h: x.h });
+        });
+        if (l.length) out.push({ id, title, n: l.length, lines: l.slice(0, 3) });
+      }
+      return out.sort((a, b) => b.n - a.n);
+    };
+  if (!q) return [];
+  const by = look((x) => [x.f, x.g], q);
+  if (by.length) return by;
+  const p = [...q].map((c) => spoken.get(c) ?? c).join('');
+  return p.length > 3 ? look((x) => [x.q], p) : [];
+}
 // A song that is not open can be heard too, whole or one stem at a time. It plays from its best part on, or from a second
 // of it, and its layers stay packed.
 const best = (s) => Math.max(0, (s.t0 || 0) + ((s.hook?.[0] ?? 0) * 240) / s.bpm);
@@ -230,14 +285,14 @@ const parts = (id) => {
   const d = dir(id),
     s = read(path.join(d, 'song.json'), null);
   if (!s) throw new Error('This song is not ready');
-  const { from, real = [] } = read(path.join(d, 'stems.json'), {});
-  return { dur: s.dur, start: best(s), stems: s.stems, n: s.peaks, from, real };
+  const { from, real = [], songs = [] } = read(path.join(d, 'stems.json'), {});
+  return { dur: s.dur, start: best(s), stems: s.stems, n: s.peaks, from, real, songs };
 };
 function preview(q, r, id, u) {
   const d = dir(id),
-    { start, stems, real } = parts(id),
+    { start, stems, real, songs } = parts(id),
     part = u.searchParams.get('part') || 'song',
-    own = real.find((x) => x.file === part),
+    own = [...real, ...songs.flatMap((x) => x.stems)].find((x) => x.file === part),
     at = Math.max(0, Math.min(u.searchParams.has('at') ? +u.searchParams.get('at') || 0 : start, (own?.sec ?? 1e9) - 5)),
     use = part === 'song' ? stems : stems.filter((s) => s === part);
   if (!own && !use.length) throw new Error('No such stem');
@@ -536,6 +591,7 @@ http
       if (m) {
         const [, a, id, act] = m;
         if (a === 'songs' && !id) return J(r, ready());
+        if (a === 'lyrics') return J(r, inLyrics(u.searchParams.get('q') || ''));
         if (a === 'library' && !id) {
           fill();
           return J(r, library());
