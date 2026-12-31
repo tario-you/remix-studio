@@ -404,7 +404,7 @@ def library(L, ways, wait, again=None):
             return where, key, r
         for where, key, r in l:  # then those that a site still owes an answer, once it has had its rest
             c = read(f"{L}/orig/{where}/card.json")
-            if where not in taken and c.get("ready") and c.get("voice") == "split" and "same" not in c and (again == [] or where in (again or []) or owed(c) and all(map(rests.over, owed(c)))) and not os.path.exists(inbox(where)):
+            if where not in taken and c.get("ready") and c.get("voice") == "split" and "same" not in c and (again == [] or where in (again or []) or owed(c) and all(map(rests.over, owed(c)))) and not os.path.exists(inbox(where) + "/job.json"):
                 taken[where] = song(r)
                 return where, key, r
 
