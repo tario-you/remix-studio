@@ -90,14 +90,15 @@ The lists are yours to fill, in `songs/_library/lists.json`:
 
 ### Real vocals
 
-A splitter guesses the voice out of a finished song, and out of a DJ mix it guesses badly. Where the real thing exists, these two get it:
+A splitter guesses the voice out of a finished song, and out of a DJ mix it guesses badly. Where the real thing exists, these get it:
 
 ```bash
 uv run stems.py --title "Run Away With Me" --artist "Carly Rae Jepsen" --sec 251 --out songs/real/run-away
 uv run subtract.py --orig orig.webm --inst inst.m4a --out vocals.wav
 ```
 
-- `stems.py` looks for the original recording, its official instrumental and real acapellas, and keeps the best of each. `card.json` says where each came from and how it measured.
+- `stems.py` gets the original recording, its official instrumental and every other real stem, and keeps the best of each. `card.json` says where each came from and how it measured.
+- For many songs, `gather.py --library DIR` only looks and downloads, which is light; `stems.py --judge` measures the folders it filled, on another computer if you like; `gather.py --settle DIR` puts what won in place.
 - `subtract.py` lines the original up with its instrumental to a fraction of a sample and takes one from the other. What is left is the voice as it was recorded.
 - Nothing is taken by its name. Many an "official instrumental" is the song with its voice cut out by a splitter; the card says so, and it is not used. A pair that leaves more than -15 dB where nobody sings is not called a stem.
 
