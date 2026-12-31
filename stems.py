@@ -135,13 +135,25 @@ def judge(d):
             else:
                 turned(e, why=h["why"], left_db=h.get("left_db"), phase=h.get("phase"), made="with a splitter" if (h.get("phase") or 0) > SPLIT else None)
         pairs.sort(key=lambda p: p[:2])
+        # the voices themselves, at full quality: their own reading decides, so where the best pair falls short the next one is tried
+        voices, used, made = [], {}, False
         for kind, name in (("instrumental", "inst"), ("instrumental-with-backing-voices", "inst-with-backing-voices")):
-            p = next((p for p in pairs if p[2]["kind"] == kind), None)
-            if p:
-                _, _, e, x, h = p
-                if (kind == "instrumental" or not card["stems"]) and (x in good or h["stem"]):
+            tries = []
+            for _, n, e, x, h in [p for p in pairs if p[2]["kind"] == kind and (p[3] is o or not made)][:3]:
+                f = f"try-{n}.flac"
+                h = voice(f"{d}/{x['file']}", f"{d}/{e['file']}", f"{d}/{f}") if x in good or h["stem"] else h
+                tries.append((not h["stem"], h.get("left_db", 0), n, e, x, h, f))
+                if h["stem"]:
+                    break
+            tries = [t for t in tries if (t[5].get("phase") or 0) <= SPLIT]
+            if tries:
+                *_, e, x, h, f = min(tries, key=lambda t: t[:3])
+                if x in good and not made or h["stem"]:
                     o = x
-                card["stems"].append(row(kind, name, e, why=h["why"], cancels=h["stem"], against=x["url"], **{k: h[k] for k in NUMBERS if k in h}))
+                used[kind] = row(kind, name, e, why=h["why"], cancels=h["stem"], against=x["url"], **{k: h[k] for k in NUMBERS if k in h})
+                card["stems"].append(used[kind])
+                voices.append((kind, x, h, f))
+                made = made or h["stem"]
         for *_, e, x, h in pairs:
             if not any(t["url"] == e["url"] for t in card["stems"]):
                 turned(e, why="real, and a cleaner one is kept", left_db=h["left_db"], phase=h["phase"])
@@ -167,25 +179,23 @@ def judge(d):
     for e in have:
         if e not in good and (not good or e is not o):
             turned(e, why=f"not the recording: {e['match_db']} dB")
-    # the voices themselves, at full quality: their own reading decides
-    of = {t["kind"]: t for t in card["stems"]}
-    plain, both = of.get("instrumental"), of.get("instrumental-with-backing-voices")
-    for kind, a, b in (("lead-and-backing-voices" if both else "voice", card["orig"], plain), ("lead-voice", card["orig"], both), ("backing-voices", both, plain)):
-        if a and b and b.get("cancels") and kind not in of:
-            f = "voice.flac" if a is card["orig"] and not any(t["file"] == "voice.flac" for t in card["stems"]) else f"{kind}.flac"
-            h = voice(f"{d}/{a['came']}", f"{d}/{b['came']}", f"{d}/{f}")
-            b |= {k: h[k] for k in NUMBERS if k in h} if a is card["orig"] else {}
+    if good:
+        plain, both = (used.get(k, {}) for k in ("instrumental", "instrumental-with-backing-voices"))
+        sung = lambda f, name, kind, a, b, h: card["stems"].append(dict(file=name, kind=kind, made=f"{a['file']} minus {b['file']}", came=f, **{k: a[k] for k in ("url", "title", "by", "sec")}, top_hz=h["reach_hz"], real=True, middle_only=h.get("middle_only", False), left_db=h["left_db"], after_db=h["after_db"]))
+        for kind, x, h, f in voices:
             if h["stem"]:
-                card["stems"].append(dict(file=f, kind=kind, made=f"{a['file']} minus {b['file']}", came=f, **{k: a[k] for k in ("url", "title", "by", "sec")}, top_hz=h["reach_hz"], real=True, left_db=h["left_db"], after_db=h["after_db"]))
-            else:
-                b |= dict(cancels=False, why=h["why"])
-        # real, but with some of the band still in it: not a stem, and said to be so, yet the singer's own voice, not a splitter's
-        if a and b and a is card["orig"] and not b["cancels"] and "rough" not in card and not any(t["file"] == "voice.flac" for t in card["stems"]):
-            h = voice(f"{d}/{a['came']}", f"{d}/{b['came']}", f"{d}/voice-rough.flac")
-            if h.get("left_db", 0) < -8:
-                card["rough"] = dict(file="voice-rough.flac", came="voice-rough.flac", made=f"{a['file']} minus {b['file']}", **{k: h[k] for k in ("left_db", "left_by_hz", "after_db", "phase")})
-    if any(t["file"] == "voice.flac" for t in card["stems"]):
-        card.pop("rough", None)
+                what = "lead-voice" if kind != "instrumental" else "lead-and-backing-voices" if both.get("cancels") else "voice"
+                sung(f, "voice.flac" if not any(t["file"] == "voice.flac" for t in card["stems"]) else f"{what}.flac", what, card["orig"], used[kind], h)
+            elif not made and "rough" not in card and x is o and h.get("left_db", 0) < -8 and (h.get("phase") or 1) <= SPLIT:
+                # real, but with some of the band still in it: not a stem, and said to be so, yet the singer's own voice
+                card["rough"] = dict(file="voice-rough.flac", came=f, made=f"{card['orig']['file']} minus {used[kind]['file']}", **{k: h[k] for k in ("left_db", "left_by_hz", "after_db", "phase")})
+        if plain.get("cancels") and both.get("cancels") and not any(t["kind"] == "backing-voices" for t in card["stems"]):
+            h = voice(f"{d}/{both['came']}", f"{d}/{plain['came']}", f"{d}/backing.flac")
+            if h["stem"]:
+                sung("backing.flac", "backing-voices.flac", "backing-voices", both, plain, h)
+    for f in glob.glob(f"{d}/*.flac"):  # the tries that did not win
+        if os.path.basename(f) not in [t["came"] for t in card["stems"] + [card["orig"] or {}, card.get("rough", {})] if "came" in t]:
+            os.remove(f)
     card["voice"] = "acapella" if any(t["kind"] == "lead-voice" and "made" not in t for t in card["stems"]) else "subtract" if any(t["file"] == "voice.flac" for t in card["stems"]) else "split"
     if job["missed"]:
         card["missed"] = job["missed"]  # sites that did not answer: worth asking again
