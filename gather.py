@@ -51,7 +51,7 @@ class Rests:
             return {}
 
     def tired(r, site, e):
-        if re.search(r"\b(412|429)\b|not a bot", str(e)):
+        if re.search(r"\b(412|429)\b|not a bot|频繁", str(e)):
             with lock:
                 x = r.all() | {site: time.time() + 3600}
                 write(r.file, x)
@@ -172,10 +172,10 @@ class Song:
     def opened(s, url):
         if url.startswith("kugou:"):
             with YoutubeDL(s.find["quiet"]) as y:
-                u = json.load(y.urlopen(Request("http://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=" + url[6:]))).get("url")
-            if not u:
-                raise ValueError("Kugou does not give this one away")
-            return u
+                r = json.load(y.urlopen(Request("http://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=" + url[6:])))
+            if not r.get("url"):  # to be paid for, or 您操作太频繁了: asked too often, which is a rest and says nothing of the song
+                raise ValueError(f"Kugou does not give this one away: {r.get('error') or 'no reason given'}")
+            return r["url"]
         return s.find["opened"](url)
 
     def fetch(s, e, d):

@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12,<3.14"
-# dependencies = ["yt-dlp[default]", "numpy", "scipy", "av", "soundfile", "zhconv"]
+# dependencies = ["yt-dlp[default]", "numpy", "scipy", "av", "soundfile", "zhconv", "faster-whisper"]
 # ///
 """a real song's files -> its cleanest sources: every real stem that exists, and the original recording.
 stems.py --judge DIR [DIR...] [--jobs N]  measures what gather.py downloaded into each DIR, on any computer: no network
@@ -10,9 +10,10 @@ puts the files that won in place, as orig.*, inst.* and each other real stem und
 card.voice is the proven best way to the voice: "acapella", "subtract" (use voice.flac) or "split" (nothing real was found).
 card.rough is a voice with too much of the band left in it to be called a stem, -8 to -15 dB.
 Nothing is taken at its word: every file is lined up with the original and measured, and the original itself with the label's
-own 30-second sample. What a splitter made is named as that and not kept."""
+own 30-second sample. What a splitter made is named as that and not kept, and so is a shop's sample of an instrumental: a voice in
+it says every minute or so that it is for sale, and that voice would end up in the song's."""
 
-import argparse, glob, json, os, sys, time
+import argparse, glob, json, os, re, sys, time
 from concurrent.futures import ProcessPoolExecutor
 
 os.environ.setdefault("OMP_NUM_THREADS", "1")
@@ -34,6 +35,21 @@ def hear(e, d):
     p = db(np.percentile(p, 95, axis=0))[: 2048 // 8 * 8].reshape(-1, 8).mean(1)
     on = np.where(p > p.max() - 85)[0]
     e["top_hz"] = int(round((on[-1] + 1) * 48000 / 4096 * 8, -2))
+
+
+FOR_SALE = r"试听|試聽|视听|視聽", r"购买|購買", r"广告|廣告", r"客服", r"免费下载|免費下載|full version|purchase|buy this"
+ears = []
+
+
+def for_sale(e):
+    """What a voice in this instrumental says of buying it, or None. Two different words of a shop are needed, since a listener
+    makes up a line here and there where nobody speaks."""
+    if "said" not in e:
+        from faster_whisper import WhisperModel
+
+        ears[:] = ears or [WhisperModel("small", device="cpu", compute_type="int8", cpu_threads=4)]
+        e["said"] = " ".join(x.text for x in ears[0].transcribe(e["low"][:, 0], language="zh", beam_size=1, vad_filter=True, condition_on_previous_text=False)[0])
+    return e["said"][:160].strip() if sum(bool(re.search(w, e["said"])) for w in FOR_SALE) >= 2 else None
 
 
 def alike(a, b):
@@ -138,6 +154,9 @@ def judge(d):
                 continue
             x, h = min(tries, key=lambda t: (not t[1]["stem"], t[1].get("left_db", 0), t[0]["n"]))
             if h.get("phase") is not None and h["phase"] <= SPLIT and h.get("sung_sec", 0) > 5 and h["left_db"] < -6:
+                if ad := for_sale(e):
+                    turned(e, why=f"a shop's sample with a spoken ad: {ad}")
+                    continue
                 pairs.append((h["left_db"] - min(e["top_hz"], 20000) / 4000 + 20 * (x in others), e["n"], e, x, h))  # 4 kHz more is worth a decibel
             else:
                 turned(e, why=h["why"], left_db=h.get("left_db"), phase=h.get("phase"), made="with a splitter" if (h.get("phase") or 0) > SPLIT else None)
