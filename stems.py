@@ -19,6 +19,7 @@ os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("VECLIB_MAXIMUM_THREADS", "1")
 import numpy as np
 import zhconv
+from scipy import signal
 from yt_dlp import YoutubeDL
 from yt_dlp.networking import Request
 from subtract import SPLIT, band, check, db, line_up, load, phase, stft, tone, voice
@@ -163,7 +164,6 @@ class Song:
                         raise
             with one:
                 facts(e)
-                e["low"] = load(e["file"], Q, 1)
             if e["site"] in ("Kugou", "Kuwo", "NetEase") and abs(e["real_sec"] - e["sec"]) > 8:
                 raise ValueError("only a preview")
             return True
@@ -197,15 +197,16 @@ class Song:
 
 
 def facts(e):
-    """Codec, bit rate and the highest pitch really there: a lossless file that stops at 16 kHz was an mp3 once."""
+    """Codec, bit rate, its sound at the low rate, and the highest pitch really there: a lossless file that stops at 16 kHz was an mp3 once."""
     import av
 
     with av.open(e["file"]) as c:
         a = c.streams.audio[0]
         n = float(c.duration or 0) / 1e6 or float((a.duration or 0) * a.time_base)
         e |= dict(codec=a.codec_context.name.replace("mp3float", "mp3"), kbps=round(os.path.getsize(e["file"]) * 8 / 1000 / max(n, 1)), real_sec=round(n, 1))
-    x = load(e["file"], 48000, 1)[:, 0]
-    x = x[len(x) // 4 : len(x) // 4 + 48000 * 60]
+    x = load(e["file"], 3 * Q, 1)[:, 0]
+    e["low"] = signal.resample_poly(x, 1, 3).astype("f4")[:, None]
+    x = x[len(x) // 4 : len(x) // 4 + 3 * Q * 60]
     p = np.abs(np.fft.rfft(x[: len(x) // 4096 * 4096].reshape(-1, 4096) * np.hanning(4096), axis=1)) ** 2
     p = db(np.percentile(p, 95, axis=0))[: 2048 // 8 * 8].reshape(-1, 8).mean(1)
     on = np.where(p > p.max() - 85)[0]
