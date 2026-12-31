@@ -308,13 +308,17 @@ const parts = (id) => {
     c = covers().inside;
   for (const x of songs) x.cover = coverOf(c[`${x.title}|${x.artist}`]);
   const mix = songs.length && !/^Split from (the|a) DJ mix/.test(from) ? djs(id)?.sec : 0; // else what plays is the mix itself
-  return { dur: s.dur, start: best(s), stems: s.stems, n: s.peaks, from, real, songs, swap, mix };
+  // the shouts, chops and effects a DJ lays over the songs, each cut out: [{id, t, at: [[from, to]...] in the mix, file, from}]
+  const little = ['voices', 'sounds'].flatMap((k) =>
+    read(path.join(LIB, 'orig', id, `little-${k}.json`), []).map((x) => ({ ...x, id: `${k}:${x.id}`, voice: k === 'voices' })),
+  );
+  return { dur: s.dur, start: best(s), stems: s.stems, n: s.peaks, from, real, songs, swap, mix, little };
 };
 function preview(q, r, id, u) {
   const d = dir(id),
-    { start, stems, real, songs } = parts(id),
+    { start, stems, real, songs, little } = parts(id),
     part = u.searchParams.get('part') || 'song',
-    inner = songs.flatMap((x) => x.stems).find((x) => x.file === part), // of another song, so this one's best second says nothing
+    inner = [...songs.flatMap((x) => x.stems), ...little].find((x) => x.file === part), // not this song itself, so its best second says nothing
     dj = part === 'mix' && djs(id),
     own = inner || real.find((x) => x.file === part) || dj,
     at = Math.max(

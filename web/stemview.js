@@ -162,8 +162,27 @@ export function madeOf(mk, s) {
       strip.append(p);
     }),
   );
+  // the little bits, thinner, in lanes of their own under the songs
+  const low = lanes.length * 24,
+    thin = [],
+    bits = (s.little || []).map((x) => ({ ...x, kind: kind(x) }));
+  for (const [x, a, b] of bits.filter((x) => x.kind < 2).flatMap((x) => x.at.map(([a, b]) => [x, a, b])).sort((p, q) => p[1] - q[1])) {
+    const wide = Math.max(b, a + s.dur / 220); // a clap is short, and still has to be seen
+    let n = thin.findIndex((z) => z <= a);
+    if (n < 0) n = thin.push(0) - 1;
+    thin[n] = wide;
+    const p = mk('button', 'seg thin');
+    p.style.cssText = `left:${(a / s.dur) * 100}%;width:${((wide - a) / s.dur) * 100}%;top:${low + n * 11}px;--c:${KINDS[x.kind][1]}`;
+    p.title = `${x.t}, ${clock(a)}`;
+    p.dataset.bit = x.id;
+    p.dataset.a = a;
+    p.dataset.b = b;
+    p.setAttribute('aria-label', `Play the mix from ${x.t}, ${clock(a)}`);
+    p.onclick = () => s.hear(Math.max(0, a - 0.4));
+    strip.append(p);
+  }
   if (lanes.length) {
-    strip.style.height = `${lanes.length * 24 - 2}px`;
+    strip.style.height = `${low - 2 + (thin.length ? thin.length * 11 + 2 : 0)}px`;
     strip.append(mk('i', 'head'));
     w.append(strip);
   }
@@ -211,5 +230,55 @@ export function madeOf(mk, s) {
     }
     w.append(c);
   });
+  KINDS.forEach(([name, color], k) => {
+    const some = bits.filter((x) => x.kind === k);
+    if (some.length) w.append(mk('h2', '', name), rows(mk, s, some, color));
+  });
   return w;
 }
+// what a DJ lays over and under the songs, in three groups, each with its colour
+const KINDS = [
+    ['Shouts and voices', '#f0b35a'],
+    ['Effects and hits', '#62b6e8'],
+    ['Beat and melodies', '#8f9ba3'],
+  ],
+  kind = (x) => (x.voice ? 0 : x.at.reduce((n, [a, b]) => n + b - a, 0) / x.at.length > 8 ? 2 : 1);
+// a row for every little bit: play it alone, and press a block to hear the mix there
+function rows(mk, s, bits, color) {
+  const w = mk('div', 'few');
+  w.style.setProperty('--c', color);
+  for (const x of bits) {
+    const r = mk('div', s.live(x) ? 'one on' : 'one'),
+      b = mk('button', 'pl', s.live(x) ? '■' : '▶'),
+      n = mk('div', 'nm'),
+      l = mk('div', 'lane');
+    b.dataset.k = `bit ${x.id}`;
+    b.setAttribute('aria-label', `${s.live(x) ? 'Stop' : 'Play'} ${x.t}`);
+    b.onclick = () => s.alone(x);
+    n.append(mk('b', '', x.t));
+    n.title = x.t;
+    if (x.from) n.append(mk('span', '', [x.from.title, x.from.artist].filter(Boolean).join(', ')));
+    for (const [a, z] of x.at) {
+      const c = mk('button', 'blk');
+      c.style.cssText = `left:${(a / s.dur) * 100}%;width:${((Math.max(z, a + s.dur / 160) - a) / s.dur) * 100}%`;
+      c.title = clock(a);
+      c.setAttribute('aria-label', `Play the mix from ${x.t}, ${clock(a)}`);
+      c.onclick = () => s.hear(Math.max(0, a - 0.4));
+      l.append(c);
+    }
+    r.dataset.bit = x.id;
+    r.append(b, n, l);
+    w.append(r);
+  }
+  return w;
+}
+// what sounds at second t of the mix lights up, on the strip and in the list
+export const ringing = (w, t) => {
+  const now = new Set();
+  for (const p of w.querySelectorAll('.strip .thin')) {
+    const yes = t != null && t >= +p.dataset.a - 0.05 && t <= +p.dataset.b + 0.1;
+    p.classList.toggle('now', yes);
+    if (yes) now.add(p.dataset.bit);
+  }
+  for (const r of w.querySelectorAll('.few .one')) r.classList.toggle('now', now.has(r.dataset.bit));
+};

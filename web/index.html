@@ -454,6 +454,77 @@
         color: #161b1f;
         font-size: 11px;
       }
+      :is(#stems, #library) .made .strip .thin {
+        height: 9px;
+        padding: 0;
+        border: 0;
+        border-radius: 2px;
+      }
+      :is(#stems, #library) .made .strip .thin:is(:hover, .now) {
+        background: #fff;
+      }
+      :is(#stems, #library) .made h2 {
+        margin: 20px 0 8px;
+        font-size: 15px;
+      }
+      :is(#stems, #library) .made .one {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 34px;
+        padding: 2px 0;
+        border-top: 1px solid #2a333a;
+      }
+      :is(#stems, #library) .made .one:is(.now, .on) {
+        background: #2a333a;
+      }
+      :is(#stems, #library) .made .one .pl {
+        flex: none;
+        width: 26px;
+        height: 26px;
+        min-height: 0;
+        padding: 0;
+        border-radius: 50%;
+        background: color-mix(in srgb, var(--c) 35%, #1f272d);
+        font-size: 9px;
+      }
+      :is(#stems, #library) .made .one .nm {
+        flex: none;
+        width: 34%;
+        font-size: 13px;
+        line-height: 1.25;
+      }
+      :is(#stems, #library) .made .one .nm > * {
+        display: -webkit-box;
+        overflow: hidden;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+      }
+      :is(#stems, #library) .made .one .nm span {
+        color: #a3b0b8;
+        font-size: 11px;
+      }
+      :is(#stems, #library) .made .one .lane {
+        position: relative;
+        flex: 1;
+        height: 22px;
+        border-radius: 4px;
+        background: #161b1f;
+      }
+      :is(#stems, #library) .made .one .blk {
+        position: absolute;
+        top: 3px;
+        height: 16px;
+        min-height: 0;
+        padding: 0;
+        border: 0;
+        border-radius: 3px;
+        background: var(--c);
+      }
+      :is(#stems, #library) .made .one .blk:hover,
+      :is(#stems, #library) .made .one.now .blk {
+        background: color-mix(in srgb, var(--c) 45%, #fff);
+      }
       :is(#stems, #library) .made .strip .head {
         position: absolute;
         left: -9px;

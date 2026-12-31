@@ -1,7 +1,7 @@
 // The Stems page of the Sounds panel: every stem of the open song on its own, exactly as it was recorded or split.
 // Real recordings that were found for the song (its voice, its instrumental) are listed first, from songs/ID/stems.json.
 import { AS_NOTES } from './engine.js';
-import { begins, layer, loop, madeOf, recording, stem, wave } from './stemview.js';
+import { begins, layer, loop, madeOf, recording, ringing, stem, wave } from './stemview.js';
 const SR = 44100;
 const wav = (b) => {
   const h = new DataView(new ArrayBuffer(44)),
@@ -203,6 +203,9 @@ export function stemPanel({ revoice, S, mk, sides, mutate, id, pause, size, sile
                 info.mix
                   ? play({ key: 'mix', mix: true, dur: info.mix }, s)
                   : play(cut.find((x) => x.stem === 'vocals') || cut[0], s),
+              little: info.little,
+              alone: (x) => (on?.key === x.file ? (stop(), rows()) : play({ key: x.file, file: x.file, dur: 1e4 }, 0)),
+              live: (x) => on?.key === x.file,
             }),
           ]
         : [
@@ -217,6 +220,8 @@ export function stemPanel({ revoice, S, mk, sides, mutate, id, pause, size, sile
   const tick = () => {
     const x = on && shown.find((x) => x.key === on.key);
     if (x?.cv.isConnected) draw(x.cv, x);
+    const w = document.querySelector('#stems .made');
+    if (w) ringing(w, on && (info.mix ? on.key === 'mix' : on.key === 'vocals') ? at() : null);
     requestAnimationFrame(tick);
   };
   tick();
