@@ -14,7 +14,8 @@ words    what a local speech model hears is in that song's lyric, word for word 
 page     the lyric on the clip's own QQ Music, Kugou or NetEase page is that song's (one word, however many shops repeat it)
 writer   the page credits who wrote that song; name: the page has the song's words, and the clip its name as well
 people   someone under the clip's page says which song it is; credit: NetEase names the song it was made from
-title    the clip is named after a line that only this song has; catalog: a catalog marks this very recording an original
+videos   YouTube titles with the clip's line in them name the song; title: that line is in no other song;
+catalog  a catalog marks this very recording an original
 "file_is" is set when the audio we hold is some other song than the clip it stands for. The clip's own name alone only says
 where to look. Which recording came first is what the catalogs say of it: Kugou and NetEase mark originals."""
 
@@ -266,7 +267,7 @@ def kept(key, make):
     return v
 
 
-GAP = {"netease": 0.15, "kugou": 0.1, "kugou-sound": 0.12, "netease-sound": 0.25, "lrclib": 0.5, "shazam": 2.5, "qq": 0.4, "apple": 3.2}  # seconds between two asks
+GAP = {"netease": 0.15, "kugou": 0.1, "kugou-sound": 0.12, "netease-sound": 0.25, "lrclib": 0.5, "shazam": 2.5, "qq": 0.4, "apple": 3.2, "youtube": 1.5}  # seconds between two asks
 turn, locks, rest = {}, {k: threading.Lock() for k in GAP}, {}
 
 
@@ -407,6 +408,41 @@ def talk(title, artist):
     return kept(f"talk:{title}|{artist}", make) or []
 
 
+def videos(title):
+    """What people call their videos of a clip named after a sung line: 江辰 - 成全『我愛上一張臉失去所有底線』. Titles only."""
+    line = next((n for n in names_in(title) if len(tokens(n)) >= 5), "")
+
+    def make():
+        with locks["youtube"]:
+            time.sleep(max(0, turn.get("youtube", 0) + GAP["youtube"] - time.time()))
+            turn["youtube"] = time.time()
+        if rest.get("youtube", 0) > time.time():
+            return None
+        try:
+            h = urlopen(Request("https://www.youtube.com/results?" + urlencode(dict(search_query=line, hl="zh-CN")), headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "zh-CN"}), timeout=10).read().decode("utf8", "ignore")
+        except Exception as e:
+            if getattr(e, "code", 0) in (403, 429):
+                rest["youtube"] = time.time() + 1800
+            return None
+        got = [json.loads('"' + x + '"') for x in re.findall(r'"videoRenderer":\{.*?"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"', h)]
+        return got if "ytInitialData" in h else None
+
+    want = " ".join(tokens(line))
+    return [t for t in kept(f"yt:{line}", make) or [] if f" {want} " in f" {' '.join(tokens(t))} "] if line else []
+
+
+def shown_in(films, c, title, artist):
+    """A video title with the clip's line in it that names this song and its singer, or two that name either."""
+    own, got = " ".join(tokens(title + " " + artist)), []
+    has = lambda n, t: len(tokens(n)) >= 2 and " ".join(tokens(n)) not in own and f" {' '.join(tokens(n))} " in f" {' '.join(tokens(t))} "
+    for t in films:
+        song, singer = any(has(n, t) for n in aka(c["title"])), any(has(w, t) for w in who(c["artist"]))
+        if song or singer:
+            got.append((song + singer, t))
+    got.sort(key=lambda x: -x[0])
+    return got[0][1][:90] if got and (got[0][0] == 2 or len(got) >= 2) else ""
+
+
 def aka(title):
     """Every name in a title: 사랑을 했다 (LOVE SCENARIO) has two."""
     return {n.strip() for n in names_in(title) + re.findall(r"[(（]([^()（）]+)[)）]", title) if len(flat(n)) >= 2 and not re.search(EDITED, low(n))}
@@ -431,9 +467,12 @@ def said_by(people, c, title, artist):
     return ""
 
 
-def hints(people, title):
-    """Song names people give under the clip, to look at first."""
+def hints(people, title, films=()):
+    """Song names people give under the clip or over their videos of it, to look at first."""
     got = Counter()
+    for t in films:
+        for m in re.findall(r"《([^》]{1,24})》", t) + re.findall(r"^[^-–『「]{1,20}\s*[-–]\s*([^-–『「【(（|]{1,24}?)\s*[『「【(（|]", t):
+            got[m.strip()] += 1
     for t in people:
         if len(t) <= 45:
             for m in re.findall(r"^.{0,12}《([^》]{1,24})》.{0,6}$", t) + re.findall(r"(?:原曲|原版|原歌|歌名)名?(?:应该|好像|就)?(?:是|叫|[:：])\s*([^，。,!！?？《》\[]{2,40})", t) + re.findall(r"^(?:@\S+[:：]?)?\s*([^，。,!！?？《》\[]{2,40}?)\s*原曲$", t):
@@ -770,7 +809,7 @@ def find(heard, marks, title, artist, sec, told=()):
             return None, 0, []
         # seven sounds in a row out of another song's lyric are no accident, whoever sells the clip under that line
         line = lambda c: len(tokens(core(title))) >= 7 and core(c["title"]) != core(title) and named_after(title, c["lyric"])
-        top, most = max(l, key=lambda c: (line(c), its(c), core(c["title"]) in {core(t) for t in told}, named_after(title, c["lyric"]), core(c["title"]) == core(title), trust(c))), 0
+        top, most = max(l, key=lambda c: (tokens(core(c["title"])) in {tokens(core(t)) for t in told} and line(c), line(c), its(c), tokens(core(c["title"])) in {tokens(core(t)) for t in told}, named_after(title, c["lyric"]), core(c["title"]) == core(title), trust(c))), 0
     # the same song by everyone who sang it: the same words, whatever the name
     if text and most < 0.12:
         l = [c for c in look if core(c["title"]) in named or named_after(title, c["lyric"])]
@@ -820,7 +859,7 @@ def find(heard, marks, title, artist, sec, told=()):
             s += 0.7
         return s
 
-    again = lambda c: sec and re.search(EDITED, low(title + " " + artist)) and abs(c["sec"] - float(sec)) <= 1 and not c["first"] and c.get("share", 0) > 0.9 and not same_who(c["artist"], artist)
+    again = lambda c: sec and abs(c["sec"] - float(sec)) <= 1 and not c["first"] and c.get("share", 0) > 0.9 and not same_who(c["artist"], artist)
     for c in kin:
         c["again"] = bool(again(c))
     best = max([c for c in kin if not c["again"]] or kin, key=rank)
@@ -858,7 +897,7 @@ def origin(title, artist, sec=0, file="", voice="", key="", card=""):
     own, by, timed = qq(title, artist)
     if len(grams(tokens(own))) < 12:
         own, timed = "", []
-    shop, people = "QQ Music", []
+    shop, people, films = "QQ Music", [], []
     if not own:
         a1 = re.split(r"[\n/、,&]", artist)[0].strip()
         for c in [c for q in (title, (names_in(title) or [title])[0]) for c in kugou(f"{q} {a1}") if same_who(c["artist"], artist) and core(c["title"]) == core(title) and (not sec or abs(c["sec"] - sec) <= 3)][:2]:
@@ -872,9 +911,9 @@ def origin(title, artist, sec=0, file="", voice="", key="", card=""):
 
     def look():
         words = [p[1] if isinstance(p, list) else p for p in pieces]
-        got = judge(title, artist, sec, marks + layered(hits), words, own, by, shop, people)
+        got = judge(title, artist, sec, marks + layered(hits), words, own, by, shop, people, films)
         if got[0]["ways"] < 2 and words and marks:  # a sample said over it can be another song's words: then its name and its sound
-            other = judge(title, artist, sec, marks + layered(hits), [], own, by, shop, people)
+            other = judge(title, artist, sec, marks + layered(hits), [], own, by, shop, people, films)
             mine = lambda r: (r[0]["ways"], bool(r[1]) and core(r[1]["title"]) in {core(n) for n in names_in(title)})
             if mine(other) > mine(got):
                 other[0]["how"].append("words: what is sung in it is from " + (f"{got[1]['title']} / {got[1]['artist']}" if got[0]["ways"] else "no song found"))
@@ -889,6 +928,8 @@ def origin(title, artist, sec=0, file="", voice="", key="", card=""):
         pieces = transcribe(voice or file, key, 3 if own else 6)
         out, best, kin = look()
     if out["ways"] < 2 and not out.get("same") and (people := talk(title, artist)):
+        out, best, kin = look()
+    if out["ways"] < 2 and not out.get("same") and (films := videos(title)):
         out, best, kin = look()
     if told := [t for t in people if len(t) <= 45 and re.search("《|(?:原曲|原版|伴奏|旋律|原名|歌名)(?:名)?(?:应该|好像|就)?(?:是|[:：])|原曲$", t) and not re.search("什么|啥|哪|有没有|求|吗", t)][:6]:
         out["people"] = told  # what they say of it, for whoever checks by hand: "the beat is 一格格"
@@ -1087,10 +1128,10 @@ def same_recording(out, best, kin, marks, file, key=""):
 sure_of = lambda ways, first: round((0.3, 0.8, 0.95, 0.98, 0.99)[min(ways, 4)] * (1 if first else 0.8), 2)  # first: a catalog says who sang it first
 
 
-def judge(title, artist, sec, marks, heard, own, by, shop="QQ Music", people=()):
+def judge(title, artist, sec, marks, heard, own, by, shop="QQ Music", people=(), films=()):
     edited = bool(re.search(EDITED, low(title + " " + artist)))
     heard = [h for h in heard if len(tokens(h)) >= 5]
-    told = hints(people, title)
+    told = hints(people, title, films)
     best, much, kin = find(own.split("\n") if own else heard, marks, title, artist, sec, told)
     if own and heard and (not best or much < 0.3 or fit("\n".join(heard), sheet(best)) < 0.05):  # its page says something else than is sung
         b2, m2, k2 = find(heard, marks, title, artist, sec, told)
@@ -1105,6 +1146,9 @@ def judge(title, artist, sec, marks, heard, own, by, shop="QQ Music", people=())
     clear = [m for m in marks if m["n"] >= 2]
     if best and best.get("again") and (c := next((c for m in clear if core(m["title"]) == core(best["title"]) and not same_who(m["artist"], best["artist"]) and (c := page_of(m)) and not re.search(EDITED, low(c["title"] + " " + c["artist"]))), None)):
         best, kin = c, [c] + kin
+    if best and best.get("again") and not edited:  # his own song, sold a second time under another account
+        best = dict(best, at="qq", id="", title=title, artist=re.sub(r"[\n、]", "/", artist), again=False)
+        kin = [best] + kin
     if not best:
         if clear:
             how.append("sound: " + "; ".join(f"{m['at']} {m['n']}/{m['of']} {m['title']} / {m['artist']}" for m in clear[:3]))
@@ -1112,15 +1156,19 @@ def judge(title, artist, sec, marks, heard, own, by, shop="QQ Music", people=())
     lyric = sheet(best)
     kin = [best] + [c for c in kin if c is not best]
 
-    good = [m for m in clear if fits(m, kin, lyric, title, artist)]
+    # a listener that names the clip itself says which file this is, and nothing about the song it was made from
+    itself = lambda t, w: core(t) == core(title) and same_who(w, artist)
+    good = [m for m in clear if (not itself(m["title"], m["artist"]) or itself(best["title"], best["artist"])) and fits(m, kin, lyric, title, artist)]
     named = core(best["title"]) in {core(n) for n in names_in(title)}
     lined = named_after(title, lyric) or any(named_after(title, c["lyric"]) for c in kin if c.get("like", 0) > 0.35)  # one singer's sheet writes a line otherwise
     # two windows of eight are thin: they count beside a name that fits, or beside another listener
     if good and (named or lined or sum(m["n"] for m in good) >= 3):
         proof.append("sound")
         how.append("sound: " + "; ".join(f"{m['at']} {m['n']}/{m['of']} {m['title']} / {m['artist']}" + (f" ({m['back']})" if m["back"] else "") for m in good[:3]))
+    elif others_ := [m for m in clear if not itself(m["title"], m["artist"])]:
+        how.append("the listeners name another song: " + "; ".join(f"{m['at']} {m['n']}/{m['of']} {m['title']} / {m['artist']}" for m in others_[:3]))
     elif clear:
-        how.append("the listeners name another song: " + "; ".join(f"{m['at']} {m['n']}/{m['of']} {m['title']} / {m['artist']}" for m in clear[:3]))
+        how.append(f"the listeners name the clip itself: {clear[0]['at']} {clear[0]['n']}/{clear[0]['of']}")
     text = "\n".join(heard)
     much = share(text, lyric)
     line = sung(text, lyric) if text else ""
@@ -1158,6 +1206,9 @@ def judge(title, artist, sec, marks, heard, own, by, shop="QQ Music", people=())
     if said := said_by(people, best, title, artist):
         proof.append("people")
         how.append(f"people: under its page someone wrote “{said}”")
+    if film := shown_in(films, best, title, artist):
+        proof.append("videos")
+        how.append(f"videos: one with the clip's line is titled “{film}”")
     if named:
         how.append("name: the clip's own name without the edit's words")
     if lined:
@@ -1201,7 +1252,7 @@ def judge(title, artist, sec, marks, heard, own, by, shop="QQ Music", people=())
             proof = []
     out["ids"] = {c["at"]: c["id"] for c in reversed(kin) if same_who(c["artist"], best["artist"]) and abs(c["sec"] - best["sec"]) <= 3 and c["at"] != "lrclib"}
     # the audio came from a search by name and can be some other song: its page says one thing, the sound of the file another
-    far = max((m for m in clear if m["n"] >= m["of"] / 2 and "music alone" not in m["at"]), key=lambda m: m["n"] / m["of"], default=None)
+    far = max((m for m in clear if not itself(m["title"], m["artist"]) and m["n"] >= m["of"] / 2 and "music alone" not in m["at"]), key=lambda m: m["n"] / m["of"], default=None)
     if far and not good and page >= 0.35 and fit(text, lyric) < 0.05 and (c := page_of(far)) and (fit(text, sheet(c)) >= 0.12 or far["n"] >= 0.7 * far["of"]):
         out["file_is"] = {k: c[k] for k in ("title", "artist", "sec")}
         how.append(f"the file here is another song: {c['title']} / {c['artist']}")
