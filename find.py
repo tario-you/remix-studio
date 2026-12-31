@@ -14,6 +14,7 @@ ap = argparse.ArgumentParser()
 for k in ("title", "artist", "out"):
     ap.add_argument(f"--{k}", required=True)
 ap.add_argument("--sec", type=float, default=0)
+ap.add_argument("--rest", action="store_true")  # let Bilibili rest, and look on the others
 ap.add_argument("--near", action="store_true")  # take another version when this one is nowhere
 ap.add_argument("--url", default="")  # a copy already known to be right
 a = ap.parse_args()
@@ -92,7 +93,7 @@ if a.url:
 for name, where, ask in (("Bilibili", bilibili, both[:1]), ("Bilibili", bilibili, both[1:]), ("SoundCloud", soundcloud, both[:1]), ("NetEase", netease, both[:1]), ("YouTube", youtube, both[:1])):
     if a.url:
         break
-    if name == "Bilibili" and limited():
+    if name == "Bilibili" and (a.rest or limited()):
         continue
     print(f"Looking on {name}", file=sys.stderr, flush=True)
     try:
