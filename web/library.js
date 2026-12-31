@@ -174,7 +174,7 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
     const focus = w.contains(document.activeElement) ? document.activeElement.dataset.k : null;
     shown = [];
     lit = -1;
-    if (!pick) return void w.replaceChildren(mk('p', 'lead none', 'Pick a song to hear its stems and read its lyrics.'));
+    if (!pick) return void w.replaceChildren(mk('p', 'lead none', 'Pick a song to hear its parts and read its lyrics.'));
     const a = about(pick),
       d = info[pick],
       top = mk('div', 'head'),
@@ -192,7 +192,7 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
     const tabs = mk('div', 'tabs');
     for (const [k, l, yes] of [
       ['made', 'Songs in this mix', a.mix],
-      ['stems', a.mix ? 'Stems of the whole mix' : 'Stems', true],
+      ['stems', a.mix ? 'Parts of the whole mix' : 'Parts', true],
       ['lyrics', 'Lyrics', isReady(pick)?.sung],
     ]) {
       if (!yes) continue;

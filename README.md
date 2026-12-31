@@ -71,7 +71,7 @@ Then you change what you want and press **Export MP4**. The video is the studio 
 
 ## Songs
 
-**Songs** opens the library: every song with its cover, and beside the list the song you pick. The studio finds and downloads every song on your lists by itself, so there is nothing to fetch. Press a cover to hear the song from its best part. Pick a song to hear each of its stems and read its lyrics, and press **Remix this song** to open it. A DJ mix shows the songs it is made of: a strip with when each is heard, and each song's own stems. Where the exact piece of the original that the DJ took is known, Play repeats just that piece, and **Whole song** plays all of it. The search box finds songs by title, singer or a line of the lyrics. When a DJ's edit is nowhere, you get another version. You can also add a file of your own.
+**Songs** opens the library: every song with its cover, and beside the list the song you pick. The studio finds and downloads every song on your lists by itself, so there is nothing to fetch. Press a cover to hear the song from its best part. Pick a song to hear each of its parts (voice, music, drums, bass) and read its lyrics, and press **Remix this song** to open it. A DJ mix shows the songs it is made of: a strip with when each is heard, and each song's own parts. Where the exact piece of the original that the DJ took is known, Play repeats just that piece, and **Whole song** plays all of it. The search box finds songs by title, singer or a line of the lyrics. When a DJ's edit is nowhere, you get another version. You can also add a file of your own.
 
 The lists are yours to fill, in `songs/_library/lists.json`:
 

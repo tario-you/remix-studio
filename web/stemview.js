@@ -171,7 +171,7 @@ export function madeOf(mk, s) {
     c.style.setProperty('--c', s.mix ? TINT[i % 8] : 'transparent');
     t.append(mk('b', '', x.title), mk('span', '', (x.artist || '').replaceAll('/', ', ')));
     if (when) t.append(mk('em', '', s.mix ? when : `${when} in the DJ mix`));
-    h.append(cover(mk, x.cover, x.title), t, mk('span', 'more', x.rows.length ? `${x.rows.length} stems` : 'No stems yet'));
+    h.append(cover(mk, x.cover, x.title), t, mk('span', 'more', x.rows.length ? `${x.rows.length} parts` : 'Not found yet'));
     if (x.rows.length) h.append(mk('i', 'arrow', '›'));
     h.disabled = !x.rows.length;
     h.dataset.k = `inside ${i}`;
