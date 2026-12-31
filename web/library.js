@@ -1,6 +1,6 @@
 // The song library: what is hot, what he likes, and what is ready to remix. One row a song: hear it, hear its stems, remix it.
 import { T } from './engine.js';
-import { inside, stemName, wave } from './stempanel.js';
+import { inside, isMix, stemName, wave } from './stempanel.js';
 export function songLibrary({ mk, J, open, current, file, box, pause, silent, say, lyrics }) {
   const S = { lists: [], ready: [], jobs: {}, have: [], near: {}, tab: null, q: '', shown: false, timer: 0, want: null };
   let on = null, // { id, part, at, pad } what is playing
@@ -109,9 +109,9 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
     };
     if (d.from) w.append(mk('p', 'lead', d.from));
     if (d.real.length) w.append(mk('h2', '', 'Real recordings'), ...d.real.map(one));
-    for (const x of d.songs) w.append(...inside(mk, x), ...x.rows.map(one));
+    for (const x of d.songs) w.append(...inside(mk, x, d.from), ...x.rows.map(one));
     if (d.real.length || d.songs.length)
-      w.append(mk('h2', '', d.songs.length ? 'This mix split into layers' : 'Split into layers'));
+      w.append(mk('h2', '', d.songs.length && isMix(d.from) ? 'This mix split into layers' : 'Split into layers'));
     w.append(...d.cut.map(one));
     return w;
   };

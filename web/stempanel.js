@@ -22,12 +22,14 @@ const wav = (b) => {
 };
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 // the heading of one song inside a mix of several, and where it is heard
-export const inside = (mk, x) => {
+// what plays is the DJ mix itself, or, once that was found, the original of its main song
+export const isMix = (from) => /^Split from the DJ mix/.test(from || '');
+export const inside = (mk, x, from) => {
   const h = mk('h2', '', x.artist ? `${x.title} by ${x.artist}` : x.title),
     at = (x.at || []).map(([a, b]) => `${clock(a)} to ${clock(b)}`).join(', ');
   return [
     h,
-    ...(at ? [mk('p', 'lead', `Heard at ${at}`)] : []),
+    ...(at ? [mk('p', 'lead', `${isMix(from) ? 'Heard' : 'In the DJ mix'} at ${at}`)] : []),
     ...(x.stems?.length ? [] : [mk('p', 'lead', 'No stems yet: no open copy of this song found.')]),
   ];
 };
@@ -211,8 +213,10 @@ export function stemPanel({ revoice, S, mk, sides, mutate, id, pause, size, sile
     w.replaceChildren(
       ...(info.from ? [mk('p', 'lead', info.from)] : []),
       ...(real.length ? [mk('h2', '', 'Real recordings'), ...real.map(row)] : []),
-      ...songs.flatMap((x) => [...inside(mk, x), ...x.rows.map(row)]),
-      ...(real.length || songs.length ? [mk('h2', '', songs.length ? 'This mix split into layers' : 'Split into layers')] : []),
+      ...songs.flatMap((x) => [...inside(mk, x, info.from), ...x.rows.map(row)]),
+      ...(real.length || songs.length
+        ? [mk('h2', '', songs.length && isMix(info.from) ? 'This mix split into layers' : 'Split into layers')]
+        : []),
       ...cut.map(row),
     );
     for (const x of shown) draw(x.cv, x);
