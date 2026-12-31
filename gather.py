@@ -84,7 +84,20 @@ class Song:
         s.ask = plain[0].strip() or title
         s.star = re.split(r"[/、,(（;]", artist)[0].strip()
 
-    named = lambda s, e: any(n in s.flat(e["title"]) for n in s.names)
+    def named(s, e):
+        """Is this title the song's? 你 is in the name of a thousand songs, some by the same singer: a shop's title must be the
+        name and nothing more, and in a video's a short name must stand by itself."""
+        t = zhconv.convert(s.low(e["title"]), "zh-cn")
+        for x in set(s.by) - set(s.names):
+            t = t.replace(x, " ")
+        if e["site"] in ("NetEase", "Kugou", "Kuwo"):
+            bare = lambda x: re.sub(r"(19|20)\d\d\s*$", "", re.sub(INST + r"|[无不带有]*和声|(完整|正式|官方|原|纯|单曲|专辑)?版本?|(feat|ft)\..*", "", x))
+            inside = re.findall(r"[(（\[【](.*?)[)）\]】]", t)
+            return any(s.flat(bare(x)) in s.names for x in [re.sub(r"[(（\[【].*?[)）\]】]", " ", t), *inside])
+        t = re.sub(INST + r"|和声|完整|正式|官方|原版|纯|无损|高清|歌词|动态|[男女]?版", " ", t)
+        alone = lambda n: re.search(rf"(?<![\u4e00-\u9fff]){re.escape(n)}(?![\u4e00-\u9fff])", t)
+        return any(alone(n) if re.fullmatch("[\u4e00-\u9fff]{1,3}", n) else n in s.flat(e["title"]) for n in s.names)
+
     theirs = lambda s, e: any(n in s.flat(e["title"]) + s.flat(e["by"]) for n in s.by)
 
     def look(s):
@@ -308,13 +321,14 @@ song = lambda r: (r.get("title"), r.get("artist") or "")
 
 def jobs(L, ways=0):
     """[(folder under LIB/orig, the mix it is for, song)]: the main song of a mix in KEY, the others it uses in KEY/1, KEY/2..."""
-    out = []
+    out, sure = [], {}
     for k, r in (read(f"{L}/orig/more.json") | {k: r for k, r in read(f"{L}/origin.json").items() if (r.get("ways") or 0) >= ways and r.get("same") is not True}).items():
+        sure[k] = r.get("ways", 9) or 0
         for n, p in enumerate(r.get("parts") or [r]):
             p = r if n == 0 and r.get("title") else p
             if p.get("title") and not p.get("uncertain"):
                 out.append((f"{k}/{n}" if n else k, k, dict(title=p["title"], artist=p.get("artist") or "", sec=p.get("sec") or 0)))
-    return sorted(out, key=lambda j: "/" in j[0])  # what is sung first, the borrowed pieces after
+    return sorted(out, key=lambda j: ("/" in j[0], -min(sure[j[1]], 2)))  # what is sung first, the borrowed pieces after, and the surest names first
 
 
 def owed(card):
