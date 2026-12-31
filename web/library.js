@@ -1,6 +1,6 @@
 // The songs: what is hot, what he likes, and all that can be remixed. A list with covers, and beside it the song that is
 // picked: play it, remix it, hear its stems, read its lyrics. A DJ mix shows the songs it is made of.
-import { begins, best, clock, cover, isMix, layer, loop, madeOf, recording, stem, wave } from './stemview.js';
+import { begins, best, clock, cover, layer, loop, madeOf, recording, stem, wave } from './stemview.js';
 export function songLibrary({ mk, J, open, current, file, box, pause, silent, say }) {
   const S = {
     lists: [],
@@ -88,6 +88,7 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
       from: d.from,
       start: d.start,
       dur: d.dur,
+      mix: d.mix, // seconds of the DJ's own file, where what plays is an original
       stems: best(d.real.map(own), cut),
       songs: d.songs.map((x) => ({ ...x, rows: x.stems.map((r) => ({ ...own(r), inner: true })) })),
     };
@@ -209,8 +210,7 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
       body.append(
         madeOf(mk, {
           songs: d.songs,
-          mix: isMix(d.from),
-          dur: d.dur,
+          dur: d.mix || d.dur,
           open: opened,
           flip: (i) => (opened.delete(i) || opened.add(i), drawSide()),
           row: one,
@@ -223,7 +223,7 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
             if (b) hear(pick, r.part, b.from, b.to);
             else hear(pick, r.part, begins(r));
           },
-          hear: (s) => hear(pick, 'song', s),
+          hear: (s) => hear(pick, d.mix ? 'mix' : 'song', s),
         }),
       );
     else body.append(...d.stems.map((x) => one(x)));
@@ -243,7 +243,11 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
         sec = w?.id === pick && on.part === 'song' ? w.sec : null;
       if (x?.cv?.isConnected && on.id === pick) wave(x.cv, x, now(x));
       const h = side()?.querySelector('.strip .head');
-      if (h) h.style.left = sec == null ? '-9px' : `${(sec / info[pick].dur) * 100}%`;
+      if (h) {
+        const { mix, dur } = info[pick],
+          t = w?.id === pick && on.part === (mix ? 'mix' : 'song') ? w.sec : null;
+        h.style.left = t == null ? '-9px' : `${(t / (mix || dur)) * 100}%`;
+      }
       const l = page === 'lyrics' && words[pick]?.lines;
       if (l) {
         const i = sec == null ? -1 : l.findLastIndex((x) => x.a - 0.25 <= sec);
