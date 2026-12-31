@@ -6,7 +6,7 @@
 find.py --title T --artist A [--sec OFFICIAL_LENGTH] --out FILE_WITHOUT_EXTENSION
 The last line printed is JSON: {"file","url","name","by","sec"} or {"error"}."""
 
-import argparse, json, re, sys, unicodedata
+import argparse, ast, html, json, re, subprocess, sys, unicodedata
 from urllib.parse import urlencode
 from yt_dlp import YoutubeDL
 
@@ -37,8 +37,12 @@ def score(e):
     s = 0.0
     s += 4 if bare and bare in flat(t) else -4
     s += 3 if any(x in flat(t) + flat(by) for x in names) else -1
+    if re.match("kuwo:|https://music.163", e.get("url") or "") and not any(x in flat(by) or flat(by) in x for x in names if by):
+        s -= 6  # these name the singer, and it is another one
     s -= 8 * len(set(re.findall(OTHER, t)) - asked)
     s += 2 * len(asked & set(re.findall(OTHER, t)))
+    if asked and not asked & set(re.findall(OTHER, t)) and not any(x in flat(t) + flat(by) for x in names):
+        s -= 4  # a DJ's version was asked for, and this is somebody's plain one
     if a.sec:
         d = abs(n - a.sec)
         s += 4 if d <= 3 else 2 if d <= 10 else 0 if d <= 35 else -5
@@ -87,10 +91,34 @@ def netease(q):
                 yield e
 
 
+def kuwo(q):
+    # shares its songs with QQ Music, the small DJ edits too; only what it gives away free is taken
+    from yt_dlp.networking import Request
+
+    with YoutubeDL(quiet) as y:
+        u = "http://search.kuwo.cn/r.s?" + urlencode(dict(all=q, ft="music", itemset="web_2013", client="kt", pn=0, rn=25, rformat="json", encoding="utf8"))
+        r = ast.literal_eval(y.urlopen(Request(u)).read().decode("utf8", "ignore"))
+    clean = lambda t: html.unescape(t.replace("\\u0026", "&")).replace("\xa0", " ")
+    for x in r["abslist"]:
+        if str(x.get("PAY")) == "0":
+            yield dict(title=clean(x["NAME"]), channel=clean(x["ARTIST"]), duration=int(x["DURATION"] or 0), url="kuwo:" + x["MUSICRID"])
+
+
+def opened(url):
+    """Kuwo's player link for a song, which is made when asked for."""
+    if not url.startswith("kuwo:"):
+        return url
+    with YoutubeDL(quiet) as y:
+        u = y.urlopen(f"http://antiserver.kuwo.cn/anti.s?type=convert_url&rid={url[5:]}&format=mp3&response=url").read().decode("utf8", "ignore").strip()
+    if not u.startswith("http"):
+        raise ValueError("Kuwo does not give this one away")
+    return u
+
+
 both = [f"{a.title} {a.artist}", f"{a.artist} {re.sub(r"^(the|a|an) ", "", a.title, flags=re.I)} 无损"]
 if a.url:
     got.append((99, a.url, dict(title=a.title, channel=a.artist)))
-for name, where, ask in (("Bilibili", bilibili, both[:1]), ("Bilibili", bilibili, both[1:]), ("SoundCloud", soundcloud, both[:1]), ("NetEase", netease, both[:1]), ("YouTube", youtube, both[:1])):
+for name, where, ask in (("Kuwo", kuwo, both[:1]), ("Bilibili", bilibili, both[:1]), ("Bilibili", bilibili, both[1:]), ("SoundCloud", soundcloud, both[:1]), ("NetEase", netease, both[:1]), ("YouTube", youtube, both[:1])):
     if a.url:
         break
     if name == "Bilibili" and (a.rest or limited()):
@@ -118,10 +146,17 @@ def fetch(got, least, near=""):
         print(f"Downloading ({s:.1f}) {e.get('title')}", file=sys.stderr, flush=True)
         try:
             with YoutubeDL({**quiet, "extract_flat": False, "ignoreerrors": False, "noplaylist": True, "format": "bestaudio/best", "outtmpl": a.out + ".%(ext)s", "overwrites": True}) as y:
-                r = y.extract_info(url, download=True)
+                r = y.extract_info(opened(url), download=True)
                 if not r:
                     continue
-                print(json.dumps(dict(file=y.prepare_filename(r), url=r.get("webpage_url") or url, name=e.get("title"), by=e.get("channel") or e.get("uploader") or r.get("uploader"), sec=r.get("duration") or e.get("duration"), sure=round(s, 1), **({"near": near} if near else {})), ensure_ascii=False))
+                if re.match("kuwo:|https://music.163", url):  # a preview or a spoken notice instead of the song
+                    n = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", y.prepare_filename(r)], capture_output=True, text=True).stdout or 0)
+                    if abs(n - e["duration"]) > 8:
+                        why = why or "only a preview"
+                        continue
+                known = any(x in flat(e.get("title")) + flat(e.get("channel")) for x in names)
+                loose = "" if s == 99 or known or not a.sec or abs((e.get("duration") or 0) - a.sec) <= 2 else "a close match, maybe another cut"
+                print(json.dumps(dict(file=y.prepare_filename(r), url=url if url.startswith("kuwo:") else r.get("webpage_url") or url, name=e.get("title"), by=e.get("channel") or e.get("uploader") or r.get("uploader"), sec=r.get("duration") or e.get("duration"), sure=round(s, 1), **({"near": near or loose} if near or loose else {})), ensure_ascii=False))
                 sys.exit(0)
         except Exception as x:
             why = why if limited() else str(x)
@@ -138,7 +173,7 @@ if a.near and not limited() and (re.search(EDIT, low(a.title)) or "dj" in low(a.
     bad = r"伴奏|纯音乐|教学|教程|翻唱|翻自|cover|钢琴|吉他|合集|串烧|循环|一小时|1 hour|reaction|练习室|舞蹈|铃声|片段|ktv|卡拉|合唱|现场|(?<![a-z])live(?![a-z])"
     for near, ask in (("another DJ version", f"{song} DJ版"), ("the original song", f"{song} 原唱 无损")):
         l = []
-        for where in (bilibili, soundcloud, netease):
+        for where in (kuwo, bilibili, soundcloud, netease):
             try:
                 for i, e in enumerate(where(ask)):
                     t, n = low((e or {}).get("title")), (e or {}).get("duration") or 0
