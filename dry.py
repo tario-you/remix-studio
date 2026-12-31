@@ -2,9 +2,10 @@
 # requires-python = ">=3.12,<3.13"
 # dependencies = ["numpy", "soundfile", "audio-separator[cpu]==0.49.2", "numba>=0.61"]
 # ///
-"""dry.py SONGDIR  -> the echo recorded with the voice moves out of vocals.pcm into its own layer, air.pcm"""
+"""dry.py SONGDIR [later]  -> the echo recorded with the voice moves out of vocals.pcm into its own layer, air.pcm.
+With later, the new files wait in SONGDIR/dry, for the server to put in place the next time the song is opened."""
 
-import sys, os, json, glob, tempfile
+import sys, os, json, glob, shutil, tempfile
 import numpy as np, soundfile as sf
 
 d = sys.argv[1]
@@ -36,12 +37,21 @@ a = np.zeros_like(x, "f4")
 a[:n] = x[:n] / 32768 - y[:n]
 v = x / 32768 - a
 pcm = lambda z: (np.clip(z, -1, 1) * 32767).astype("<i2")
-pcm(a).tofile(f"{d}/air.pcm")
-pcm(v).tofile(f"{d}/vocals.new")
-os.replace(f"{d}/vocals.new", f"{d}/vocals.pcm")
 P = song["peaks"]
 pk = np.abs(a[: len(a) // 441 * 441]).max(1).reshape(-1, 441).max(1)[:P]
-with open(f"{d}/peaks.bin", "ab") as f:
+w = f"{d}/dry.part"
+shutil.rmtree(w, ignore_errors=True)
+os.makedirs(w)
+pcm(a).tofile(f"{w}/air.pcm")
+pcm(v).tofile(f"{w}/vocals.pcm")
+with open(f"{w}/peaks.bin", "wb") as f:
+    f.write(open(f"{d}/peaks.bin", "rb").read())
     np.pad((np.clip(pk, 0, 1) * 255).astype(np.uint8), (0, P - len(pk))).tofile(f)
 song["stems"].append("air")
-json.dump(song, open(f"{d}/song.json", "w"), ensure_ascii=False)
+json.dump(song, open(f"{w}/song.json", "w"), ensure_ascii=False)
+if "later" in sys.argv:
+    os.replace(w, f"{d}/dry")
+else:
+    for f in ("air.pcm", "vocals.pcm", "peaks.bin", "song.json"):
+        os.replace(f"{w}/{f}", f"{d}/{f}")
+    os.rmdir(w)

@@ -21,9 +21,9 @@ const MIME = {
   mp4: 'video/mp4',
   flac: 'audio/flac',
 };
-const run = (cmd, a, on) =>
+const run = (cmd, a, on, env) =>
   new Promise((ok, no) => {
-    const p = spawn(cmd, a, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(cmd, a, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
     let o = '';
     for (const s of [p.stdout, p.stderr])
       s.on('data', (d) => {
@@ -155,7 +155,7 @@ const LIB = path.join(SONGS, '_library'),
       return or;
     }
   },
-  lib = { queue: read(QUEUE, []), now: null, bad: {}, tries: {} },
+  lib = { queue: read(QUEUE, []), now: null, bad: {}, tries: {}, dry: false, wet: new Set() },
   lists = () => read(path.join(LIB, 'lists.json'), []),
   ready = () =>
     fs
@@ -166,8 +166,43 @@ const LIB = path.join(SONGS, '_library'),
     fs.mkdirSync(LIB, { recursive: true });
     fs.writeFileSync(QUEUE, JSON.stringify(lib.queue));
   };
+// With nothing waiting, the echo comes out of the voices, song by song. The result waits in the song's dry folder until
+// the song is next opened, so nothing changes under a page that has it open.
+const DRY = ['air.pcm', 'vocals.pcm', 'peaks.bin', 'song.json'];
+function takeEcho() {
+  if (lib.dry) return;
+  const id = lists()
+    .flatMap((l) => l.songs.map((x) => x.key))
+    .find((k) => {
+      const d = path.join(SONGS, k);
+      return (
+        !lib.wet.has(k) &&
+        !fs.existsSync(path.join(d, 'dry')) &&
+        read(path.join(d, 'song.json'), {}).stems?.includes('air') === false
+      );
+    });
+  if (!id) return;
+  lib.dry = true;
+  run('nice', ['-n', '15', 'uv', 'run', '-q', path.join(ROOT, 'dry.py'), path.join(SONGS, id), 'later'])
+    .catch((e) => {
+      console.error(e);
+      if ([null, 137, 143].includes(e.code)) return new Promise((ok) => setTimeout(ok, 9e4));
+      lib.wet.add(id); // this voice keeps its echo
+    })
+    .then(() => ((lib.dry = false), nextSong()));
+}
+function dryNow(d) {
+  const w = path.join(d, 'dry');
+  if (!fs.existsSync(w)) return;
+  // what was slowed from the old voice is made again
+  for (const f of fs.readdirSync(d))
+    if (/^[\d.]+_-?[\d.]+_-?[\d.]+$/.test(f)) fs.rmSync(path.join(d, f), { recursive: true, force: true });
+  for (const f of DRY) if (fs.existsSync(path.join(w, f))) fs.renameSync(path.join(w, f), path.join(d, f));
+  fs.rmSync(w, { recursive: true, force: true });
+}
 async function nextSong() {
-  if (lib.now || !lib.queue.length) return;
+  if (lib.now) return;
+  if (!lib.queue.length) return takeEcho();
   const key = lib.queue[0],
     x = lists()
       .flatMap((l) => l.songs)
@@ -204,6 +239,7 @@ async function nextSong() {
         const l = s.split('\n').findLast((y) => /^(Reading|Splitting|Finding|Drawing|Taking)/.test(y));
         if (l) step(l.replace('stems', 'layers'));
       },
+      { ECHO_LATER: '1' },
     );
     fs.renameSync(work, path.join(SONGS, key));
   } catch (e) {
@@ -408,6 +444,7 @@ http
       const w = decodeURIComponent(u.pathname),
         base = w.startsWith('/songs/') ? SONGS : WEB,
         p = path.normalize(path.join(base, w === '/' ? 'index.html' : w.replace(/^\/songs\//, '/')));
+      if (base === SONGS && /^\/songs\/\w+\/song\.json$/.test(w)) dryNow(path.dirname(p)); // a song is being opened
       if (!p.startsWith(base + path.sep) || !fs.existsSync(p) || !fs.statSync(p).isFile()) {
         r.writeHead(404);
         return r.end();

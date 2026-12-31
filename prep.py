@@ -267,10 +267,11 @@ json.dump(
 )
 for f in ["src"] + STEMS:
     os.remove(f"{out}/{f}.wav")
-say("Taking the echo out of the voice")
-subprocess.run(
-    ["uv", "run", "-q", os.path.join(os.path.dirname(os.path.abspath(__file__)), "dry.py"), out]
-)  # if this fails the voice just keeps its echo
+if not os.environ.get("ECHO_LATER"):  # the slowest step; the studio does it once the song is on the page
+    say("Taking the echo out of the voice")
+    subprocess.run(
+        ["uv", "run", "-q", os.path.join(os.path.dirname(os.path.abspath(__file__)), "dry.py"), out]
+    )  # if this fails the voice just keeps its echo
 say("Reading the notes")
 subprocess.run(
     ["uv", "run", "-q", os.path.join(os.path.dirname(os.path.abspath(__file__)), "notes.py"), out]

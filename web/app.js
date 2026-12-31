@@ -260,6 +260,11 @@ async function open(song) {
     S.p.clips.push(...n.clips.filter((c) => add.includes(c.tr)).map((c) => ({ ...c, id: `n${c.id}` })));
     S.p.pats = { ...n.pats, ...S.p.pats };
   }
+  // the echo was still in the voice when this remix was made: its layer comes in switched off, over the same stretches
+  if (S.song.stems.includes('air') && !S.p.clips.some((c) => c.tr === 'air')) {
+    S.p.clips.push(...S.p.clips.filter((c) => c.tr === 'vocals').map((c) => ({ ...c, id: `e${c.id}`, tr: 'air' })));
+    Object.assign(S.p.tracks.air, { hide: true, mute: true });
+  }
   if (S.p.master.room !== 1 || S.p.master.echo !== 1) {
     // saved when one knob scaled every track's effect: keep the sound, let each slider stand for itself
     for (const t of Object.values(S.p.tracks)) ((t.rev *= S.p.master.room), (t.dly *= S.p.master.echo));
