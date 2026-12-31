@@ -101,6 +101,7 @@ uv run subtract.py --orig orig.webm --inst inst.m4a --out vocals.wav
 
 - `stems.py` gets the original recording, its official instrumental and every other real stem, and keeps the best of each. `card.json` says where each came from and how it measured.
 - `hear.py` writes down what is sung in each voice and when; `lyrics.py` then finds the published lyrics of what was heard and lays them over the song line by line, also where a DJ repeats, cuts or slows them. Lines no published lyric has stay as heard, in grey.
+- `uv run bits.py KEY` finds the exact pieces of each original that the DJ took for the mix KEY, by laying the mix's voice over the original's at every speed and pitch. `uv run bits.py KEY --put`, then `uv run real.py KEY`, puts them on the page.
 - `python3 covers.py` finds the cover of every song in the library, and of every song inside a mix.
 - For many songs, `gather.py --library DIR` only looks and downloads, which is light; `stems.py --judge` measures the folders it filled, on another computer if you like; `gather.py --settle DIR` puts what won in place.
 - `subtract.py` lines the original up with its instrumental to a fraction of a sample and takes one from the other. What is left is the voice as it was recorded.
