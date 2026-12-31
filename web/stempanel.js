@@ -1,7 +1,7 @@
 // The Stems page of the Sounds panel: every stem of the open song on its own, exactly as it was recorded or split.
 // Real recordings that were found for the song (its voice, its instrumental) are listed first, from songs/ID/stems.json.
 import { AS_NOTES } from './engine.js';
-import { begins, isMix, layer, loop, madeOf, recording, stem, wave } from './stemview.js';
+import { begins, layer, loop, madeOf, recording, stem, wave } from './stemview.js';
 const SR = 44100;
 const wav = (b) => {
   const h = new DataView(new ArrayBuffer(44)),
@@ -51,7 +51,7 @@ export function stemPanel({ revoice, S, mk, sides, mutate, id, pause, size, sile
     const me = ask,
       a = Math.max(0, Math.min(sec, x.dur - 1));
     try {
-      let src = `songs/${id()}/${x.file}`,
+      let src = x.mix ? `/api/songs/${id()}/preview?part=mix&at=${a.toFixed(3)}` : `songs/${id()}/${x.file}`,
         url = null;
       if (x.pcm) {
         const r = await fetch(src, { headers: { Range: `bytes=${Math.floor(a * SR) * 4}-` } });
@@ -67,8 +67,8 @@ export function stemPanel({ revoice, S, mk, sides, mutate, id, pause, size, sile
           )
         : new Audio(src);
       pad.volume = silent ? 0 : 1;
-      if (!x.pcm && !bit) pad.currentTime = a;
-      on = { key: x.key, pad, url, at0: bit ? bit.from : x.pcm ? a : 0 };
+      if (!x.pcm && !x.mix && !bit) pad.currentTime = a;
+      on = { key: x.key, pad, url, at0: bit ? bit.from : x.pcm || x.mix ? a : 0 };
       if (!bit) pad.onended = () => on?.pad === pad && (stop(), rows());
       await pad.play();
     } catch (e) {
@@ -189,8 +189,7 @@ export function stemPanel({ revoice, S, mk, sides, mutate, id, pause, size, sile
         ? [
             madeOf(mk, {
               songs,
-              mix: isMix(info.from),
-              dur: S.song.dur,
+              dur: info.mix || S.song.dur,
               open: opened,
               flip: (i) => (opened.delete(i) || opened.add(i), rows()),
               row,
@@ -200,7 +199,10 @@ export function stemPanel({ revoice, S, mk, sides, mutate, id, pause, size, sile
                   r = x.rows.find((r) => r.key === on?.key) || x.rows.find((r) => r.voice === (b?.part !== 'music')) || x.rows[0];
                 play(r, begins(r), b);
               },
-              hear: (s) => play(cut.find((x) => x.stem === 'vocals') || cut[0], s),
+              hear: (s) =>
+                info.mix
+                  ? play({ key: 'mix', mix: true, dur: info.mix }, s)
+                  : play(cut.find((x) => x.stem === 'vocals') || cut[0], s),
             }),
           ]
         : [

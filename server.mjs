@@ -287,6 +287,13 @@ function inLyrics(text) {
 // A song that is not open can be heard too, whole or one stem at a time. It plays from its best part on, or from a second
 // of it, and its layers stay packed.
 const best = (s) => Math.max(0, (s.t0 || 0) + ((s.hook?.[0] ?? 0) * 240) / s.bpm);
+// The DJ's own file. The page of a mix whose main song was found plays that song's original, but the times of the songs in
+// the mix are seconds of this file.
+const djs = (id) => {
+  const c = still(path.join(LIB, 'src', `${id}.json`), {}),
+    f = path.join(LIB, 'src', path.basename(c.file || '-'));
+  return fs.existsSync(f) ? { f, sec: c.sec } : null;
+};
 const parts = (id) => {
   const d = dir(id),
     s = read(path.join(d, 'song.json'), null);
@@ -294,14 +301,16 @@ const parts = (id) => {
   const { from, real = [], songs = [], swap } = read(path.join(d, 'stems.json'), {}),
     c = covers().inside;
   for (const x of songs) x.cover = coverOf(c[`${x.title}|${x.artist}`]);
-  return { dur: s.dur, start: best(s), stems: s.stems, n: s.peaks, from, real, songs, swap };
+  const mix = songs.length && !/^Split from (the|a) DJ mix/.test(from) ? djs(id)?.sec : 0; // else what plays is the mix itself
+  return { dur: s.dur, start: best(s), stems: s.stems, n: s.peaks, from, real, songs, swap, mix };
 };
 function preview(q, r, id, u) {
   const d = dir(id),
     { start, stems, real, songs } = parts(id),
     part = u.searchParams.get('part') || 'song',
     inner = songs.flatMap((x) => x.stems).find((x) => x.file === part), // of another song, so this one's best second says nothing
-    own = inner || real.find((x) => x.file === part),
+    dj = part === 'mix' && djs(id),
+    own = inner || real.find((x) => x.file === part) || dj,
     at = Math.max(
       0,
       Math.min(u.searchParams.has('at') ? +u.searchParams.get('at') || 0 : inner ? 0 : start, (own?.sec ?? 1e9) - 0.5),
@@ -312,7 +321,7 @@ function preview(q, r, id, u) {
   if (!own && !use.length) throw new Error('No such stem');
   const from = (f) => ['-ss', at.toFixed(3), ...(to > at ? ['-t', (to - at).toFixed(3)] : []), '-i', f],
     ins = own
-      ? from(path.join(d, own.file))
+      ? from(dj ? dj.f : path.join(d, own.file))
       : use.flatMap((s) => {
           const f = path.join(d, `${s}.pcm`);
           return fs.existsSync(f) ? ['-f', 's16le', '-ar', '44100', '-ac', '2', ...from(f)] : from(path.join(d, `${s}.flac`));

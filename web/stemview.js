@@ -1,8 +1,6 @@
 // How a stem looks, and the songs inside a DJ mix: the same in the song list and in the Stems page of the open song.
 import { T } from './engine.js';
 export const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-// what plays is the DJ mix itself, or, once that was found, the original of its main song
-export const isMix = (from) => /^Split from the DJ mix/.test(from || '');
 // a stem's name and what is in it, in plain words
 const PLAIN = {
     vocals: ['Voice', 'just the singing'],
@@ -145,25 +143,24 @@ export const begins = (x) => {
 const TINT = ['#e0705f', '#5fa8d3', '#d9a24b', '#6fbf8f', '#8d7be0', '#d77fb4', '#7fb8b0', '#c4b454'];
 // The songs a DJ mix is made of: a strip that shows when each is heard, then one card a song, which opens to its stems.
 // With bits, the exact pieces of the original the DJ took, its stems play just that piece, round and round.
-// s: { songs, mix (its seconds are those of what plays), dur, open: Set of the open ones, flip(i), row(stem, bit), hear(sec), pick(song, n) }
+// s: { songs, dur (of the mix), open: Set of the open ones, flip(i), row(stem, bit), hear(sec), pick(song, n) }
 export function madeOf(mk, s) {
   const w = mk('div', 'made'),
     lanes = [],
     strip = mk('div', 'strip');
-  if (s.mix)
-    s.songs.forEach((x, i) =>
-      (x.at || []).forEach(([a, b]) => {
-        let n = lanes.findIndex((end) => end <= a + 0.3);
-        if (n < 0) n = lanes.push(0) - 1;
-        lanes[n] = b;
-        const p = mk('button', 'seg', (b - a) / s.dur > 0.13 ? x.title : '');
-        p.style.cssText = `left:${(a / s.dur) * 100}%;width:${((b - a) / s.dur) * 100}%;top:${n * 24}px;--c:${TINT[i % 8]}`;
-        p.title = `${x.title}, ${clock(a)} to ${clock(b)}`;
-        p.setAttribute('aria-label', `Play the mix from ${x.title}, ${clock(a)}`);
-        p.onclick = () => s.hear(a);
-        strip.append(p);
-      }),
-    );
+  s.songs.forEach((x, i) =>
+    (x.at || []).forEach(([a, b]) => {
+      let n = lanes.findIndex((end) => end <= a + 0.3);
+      if (n < 0) n = lanes.push(0) - 1;
+      lanes[n] = b;
+      const p = mk('button', 'seg', (b - a) / s.dur > 0.13 ? x.title : '');
+      p.style.cssText = `left:${(a / s.dur) * 100}%;width:${((b - a) / s.dur) * 100}%;top:${n * 24}px;--c:${TINT[i % 8]}`;
+      p.title = `${x.title}, ${clock(a)} to ${clock(b)}`;
+      p.setAttribute('aria-label', `Play the mix from ${x.title}, ${clock(a)}`);
+      p.onclick = () => s.hear(a);
+      strip.append(p);
+    }),
+  );
   if (lanes.length) {
     strip.style.height = `${lanes.length * 24 - 2}px`;
     strip.append(mk('i', 'head'));
@@ -175,9 +172,9 @@ export function madeOf(mk, s) {
       h = mk('button', 'name'),
       t = mk('div', 'nm'),
       when = (x.at || []).map(([a, b]) => `${clock(a)}–${clock(b)}`).join(', ');
-    c.style.setProperty('--c', s.mix ? TINT[i % 8] : 'transparent');
+    c.style.setProperty('--c', TINT[i % 8]);
     t.append(mk('b', '', x.title), mk('span', '', (x.artist || '').replaceAll('/', ', ')));
-    if (when) t.append(mk('em', '', s.mix ? when : `${when} in the DJ mix`));
+    if (when) t.append(mk('em', '', when));
     h.append(cover(mk, x.cover, x.title), t, mk('span', 'more', x.rows.length ? `${x.rows.length} parts` : 'Not found yet'));
     if (x.rows.length) h.append(mk('i', 'arrow', '›'));
     h.disabled = !x.rows.length;
