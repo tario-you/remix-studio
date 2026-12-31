@@ -16,7 +16,8 @@ writer   the page credits who wrote that song; name: the page has the song's wor
 people   someone under the clip's page says which song it is; credit: NetEase names the song it was made from
 videos   YouTube titles with the clip's line in them name the song; title: that line is in no other song;
 catalog  a catalog marks this very recording an original
-"own_version": true marks a whole song in another singer's voice, no DJ's cut (恋人 by 李荣浩): keep that voice.
+"own_version": true marks a whole song in another singer's voice, no DJ's cut (恋人 by 李荣浩), or
+one version of a song that four or more singers are each marked first for (Jingle Bells): keep that voice.
 "file_is" is set when the audio we hold is some other song than the clip it stands for. The clip's own name alone only says
 where to look. Which recording came first is what the catalogs say of it: Kugou and NetEase mark originals."""
 
@@ -1276,6 +1277,8 @@ def judge(title, artist, sec, marks, heard, own, by, shop="QQ Music", people=(),
             others.setdefault(flat(c["artist"]), {k: c[k] for k in ("title", "artist", "sec")})
     if others:
         out["others"] = list(others.values())[:3]
+    if alike and not one and len(others) >= 3:
+        out["own_version"], out["first_known"] = True, False  # Jingle Bells: four singers are each marked first, so it is nobody's
     # a rapper's own track no catalog marks: its page credits its own singer, and no other song has its words
     if not proof and not edited and not told and set(by) & set(who(artist)) and len(grams(tokens(own))) >= 40 and share(own, lyric) < 0.2:
         how.append(f"its {shop} page: written by its own singer, and no other song has its words")
