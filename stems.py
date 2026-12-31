@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12,<3.14"
-# dependencies = ["yt-dlp", "numpy", "scipy", "av", "soundfile", "zhconv"]
+# dependencies = ["yt-dlp[default]", "numpy", "scipy", "av", "soundfile", "zhconv"]
 # ///
 """a real song's files -> its cleanest sources: every real stem that exists, and the original recording.
 stems.py --judge DIR [DIR...] [--jobs N]  measures what gather.py downloaded into each DIR, on any computer: no network
@@ -72,8 +72,14 @@ def piece(a, v):
 
 
 def same_as(mix, low):
-    """How like our own copy of the mix this original is, 0 to 1. Above 0.95 it is the same recording, not a cleaner original."""
-    return round(max(0.0, 1 - 10 ** (alike(load(mix, Q, 1), low) / 10)) ** 0.5, 3)
+    """How like our own copy of the mix this original is, 0 to 1, by a minute of its middle. Above 0.95 it is the same recording,
+    not a cleaner original."""
+    m = load(mix, Q, 1)
+    m = m[max(0, len(m) // 2 - 30 * Q) :][: 60 * Q]
+    return round(max(0.0, 1 - 10 ** (alike(m, low) / 10)) ** 0.5, 3)
+
+
+clean = lambda h: h["stem"] and h["left_db"] < -20
 
 
 FILE = ("url", "title", "by", "site", "codec", "kbps", "top_hz", "official")
@@ -114,10 +120,15 @@ def judge(d):
     if good:
         o, pairs = good[0], []
         for e in of_kind("instrumental", "instrumental-with-backing-voices"):
+            if any(clean(h) and i["top_hz"] >= 19000 for _, _, i, _, h in pairs):
+                turned(e, why="not measured: a clean one was found already")
+                continue
             # each version of the song, the single's, the album's, may be the one it was made with: the pair that cancels best
-            tries = [(x, check(x["low"], e["low"], Q)) for x in good]
-            if not any(h["stem"] for _, h in tries):
-                tries += [(x, check(x["low"], e["low"], Q)) for x in others]
+            tries = []
+            for x in good + others:
+                if any(clean(h) or h["stem"] and x in others for _, h in tries):
+                    break
+                tries.append((x, check(x["low"], e["low"], Q)))
             x, h = min(tries, key=lambda t: (not t[1]["stem"], t[1].get("left_db", 0), t[0]["n"]))
             if h.get("phase") is not None and h["phase"] <= SPLIT and h.get("sung_sec", 0) > 5 and h["left_db"] < -6:
                 pairs.append((h["left_db"] - min(e["top_hz"], 20000) / 4000 + 20 * (x in others), e["n"], e, x, h))  # 4 kHz more is worth a decibel

@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12,<3.14"
-# dependencies = ["yt-dlp", "av", "zhconv"]
+# dependencies = ["yt-dlp[default]", "av", "zhconv"]
 # ///
 """a real song's name -> everything the open sites have that could be its original, its instrumental or a real stem.
 gather.py --title T --artist A [--sec LENGTH] [--mix OUR_COPY] --out DIR
@@ -10,7 +10,7 @@ Only looks and downloads, so it is light. Each song goes to LIB/orig/.in/NAME wi
 be; stems.py measures them, here or on another computer, and only then is anything believed. Only what a site gives away without
 a login is taken, and a site that asks for a rest gets one."""
 
-import argparse, json, os, re, shutil, sys, threading, time
+import argparse, filecmp, json, os, re, shutil, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlencode
 import zhconv
@@ -326,6 +326,7 @@ def place(d, out):
     os.makedirs(out, exist_ok=True)
     card, old, name = read(f"{d}/card.json"), read(f"{out}/card.json"), {}
     good = lambda c: (("split", "subtract", "acapella").index(c.get("voice", "split")), len([t for t in c.get("stems", []) if t["kind"] != "orig-as-first-listed"]), "rough" in c, bool(c.get("orig")))
+    card["seen"] += [t for t in old.get("seen", []) if "is resting" not in (t.get("why") or "") and t["url"] not in {x.get("url") for x in card["seen"] + card["stems"] + [card["orig"] or {}]}]
     if old.get("ready") and good(card) <= good(old):
         shutil.rmtree(d)
         write(f"{out}/card.json", old | dict(missed=card.get("missed", []), seen=card["seen"]))
@@ -333,8 +334,10 @@ def place(d, out):
     for t in [card["orig"] or {}] + card["stems"] + [card.get("rough", {})]:
         if t:
             stem, ext = os.path.splitext(t["file"])
-            free = next(x for x in [stem + ext] + [f"{stem}-{n}{ext}" for n in range(2, 99)] if not os.path.exists(f"{out}/{x}"))
-            os.replace(f"{d}/{t.pop('came')}", f"{out}/{free}")
+            came = f"{d}/{t.pop('came')}"
+            free = next(x for x in [stem + ext] + [f"{stem}-{n}{ext}" for n in range(2, 99)] if not os.path.exists(f"{out}/{x}") or filecmp.cmp(came, f"{out}/{x}", False))
+            if not os.path.exists(f"{out}/{free}"):
+                os.replace(came, f"{out}/{free}")
             name[t["file"]] = t["file"] = free
     for t in card["stems"] + [card.get("rough", {})]:
         if "made" in t:
