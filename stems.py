@@ -107,14 +107,16 @@ def judge(d):
     have = of_kind("orig")
     for e in have:
         e["match_db"] = alike(ref, e["low"]) if ref is not None else min([alike(x["low"][Q * 20 : Q * 80], e["low"]) for x in have if x is not e and len(x["low"]) > Q * 90] or [0.0])
-    good = [e for e in have if e["match_db"] <= -6 or ref is None and e["listed"]]
+    good = [e for e in have if e["match_db"] <= -12 or ref is None and e["listed"]]
     proof = f"lines up with {job['sample']['by']}'s own sample of it" if ref is not None else "listed by the shop under the singer's name, as long as it should be" if any(e["listed"] for e in good) else "two or more copies are the same recording"
     proven = bool(good)
     if not good and have and ref is None:
-        good, proof = have[:1], "by its name and length only"
+        good, proof = ([e for e in have if e.get("own")] or have)[:1], "by its name and length only"
     elif not good:
         good, proof = [e for e in have if e["listed"] and e["theirs"]][:1], f"under the singer's name in the shop's list and as long, but not the recording in {job['sample']['by']}'s sample" if ref is not None else ""
-    others = [e for e in have if e not in good and e["theirs"]]  # sung again by the same singer, perhaps, with an instrumental of its own
+    # sung again by the same singer, perhaps, with an instrumental of its own; a fan's upload may be a cover sung over the same band,
+    # which cancels just as well and gives somebody else's voice
+    others = [e for e in have if e not in good and e.get("own")]
     # the cleanest copy: closest to the label's sample, then the one with more in it
     good.sort(key=lambda e: (e["codec"] in LOSSLESS and e["top_hz"] >= 19000, min(-e["match_db"], 24) + min(e["top_hz"], 20000) / 2000 + min(e["kbps"], 320) / 80 + 1.5 * e["official"]), reverse=True)
     if good:
@@ -125,10 +127,13 @@ def judge(d):
                 continue
             # each version of the song, the single's, the album's, may be the one it was made with: the pair that cancels best
             tries = []
-            for x in good + others:
+            for x in [x for x in good if proven or x["listed"] or x.get("own")] + others:
                 if any(clean(h) or h["stem"] and x in others for _, h in tries):
                     break
                 tries.append((x, check(x["low"], e["low"], Q)))
+            if not tries:
+                turned(e, why="not measured: nothing proves whose voice is in the copy of the song that there is")
+                continue
             x, h = min(tries, key=lambda t: (not t[1]["stem"], t[1].get("left_db", 0), t[0]["n"]))
             if h.get("phase") is not None and h["phase"] <= SPLIT and h.get("sung_sec", 0) > 5 and h["left_db"] < -6:
                 pairs.append((h["left_db"] - min(e["top_hz"], 20000) / 4000 + 20 * (x in others), e["n"], e, x, h))  # 4 kHz more is worth a decibel

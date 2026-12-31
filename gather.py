@@ -4,8 +4,8 @@
 # ///
 """a real song's name -> everything the open sites have that could be its original, its instrumental or a real stem.
 gather.py --title T --artist A [--sec LENGTH] [--mix OUR_COPY] --out DIR
-gather.py --library LIB [--ways N] [--wait SECONDS] [--again]  every song of LIB/origin.json, three at a time, as they are
-named; --again also looks once more for those whose voice was not found yet
+gather.py --library LIB [--ways N] [--wait SECONDS] [--again [KEY...]]  every song of LIB/origin.json, three at a time, as they are
+named; --again also looks once more for those whose voice was not found yet, or for these of them
 gather.py --settle LIB  puts what stems.py has measured in its place, LIB/orig/KEY
 Only looks and downloads, so it is light. Each song goes to LIB/orig/.in/NAME with job.json, which says what each file claims to
 be; stems.py measures them, here or on another computer, and only then is anything believed. Only what a site gives away without
@@ -99,6 +99,7 @@ class Song:
         return any(alone(n) if re.fullmatch("[\u4e00-\u9fff]{1,3}", n) else n in s.flat(e["title"]) for n in s.names)
 
     theirs = lambda s, e: any(n in s.flat(e["title"]) + s.flat(e["by"]) for n in s.by)
+    own = lambda s, e: any(n in s.flat(e["by"]) for n in s.by)  # put there by the singer or the label, not by a fan or a cover's singer
 
     def look(s):
         """Everything the open sites have under this name: [{title, by, sec, url, site}]."""
@@ -283,7 +284,7 @@ def gather(title, artist, sec, d, src, mix="", **more):
         twin = lambda e: s.theirs(e) and far(e, n) < 0.6
         l = [e for e in all_ if e["kind"].startswith("instrumental") and not re.search(KEYS, e["more"]) and far(e, n) <= 25 and 45 < e["sec"] < 900 and (s.theirs(e) or far(e, n) <= 4)]
         # or as long as another version he sang and gives away: then that version comes too
-        pair = lambda e: next((x for x in all_ if x["kind"] == "orig" and x["site"] == e["site"] and s.theirs(x) and s.theirs(e) and far(x, e["sec"]) < 0.3 and not x.get("paid")), None) if e["site"] in ("NetEase", "Kugou") and not e.get("paid") else None
+        pair = lambda e: next((x for x in all_ if x["kind"] == "orig" and x["site"] == e["site"] and s.own(x) and s.own(e) and far(x, e["sec"]) < 0.3 and not x.get("paid")), None) if e["site"] in ("NetEase", "Kugou") and not e.get("paid") else None
         l.sort(key=lambda e: (-(5 * twin(e) + 3 * bool(pair(e)) + 3 * s.theirs(e) + 2.5 * (far(e, n) < 0.6) + 2 * official(e) - far(e, n) / 6 - 2 * bool(re.search("消音|去人声|去除人声|ai", e["more"]))), e["n"]))
         free_twins = [e for e in l if twin(e) and not e.get("paid")]
         insts = s.some(l, 3 if free_twins else 4, d) if origs else []
@@ -293,7 +294,8 @@ def gather(title, artist, sec, d, src, mix="", **more):
         parts = [e for k in dict.fromkeys(e["kind"] for e in p) for e in s.some([e for e in p if e["kind"] == k][:3], 2, d)] if origs else []
     for e in all_:
         e["listed"], e["official"], e["theirs"] = bool(listed(e)), official(e), s.theirs(e)
-    keep = ("file", "kind", "title", "by", "url", "site", "sec", "real_sec", "codec", "kbps", "listed", "official", "theirs", "bad", "paid")
+        e["own"] = s.own(e)
+    keep = ("file", "kind", "title", "by", "url", "site", "sec", "real_sec", "codec", "kbps", "listed", "official", "theirs", "own", "bad", "paid")
     slim = lambda e: {k: e[k] for k in keep if k in e}
     job = dict(title=title, artist=artist, sec=sec, sample=ref, have=[slim(e) for e in origs + insts + parts], refused=[slim(e) for e in all_ if "bad" in e], missed=sorted(set(s.missed)), took=round(time.time() - t0), **more)
     if mix:
@@ -344,7 +346,7 @@ def place(d, out):
     if song(old) != song(card):  # the mix was taken for another song before
         old = {}
     good = lambda c: (("split", "subtract", "acapella").index(c.get("voice", "split")), len([t for t in c.get("stems", []) if t["kind"] != "orig-as-first-listed"]), "rough" in c, bool(c.get("orig")))
-    card = {k: old[k] for k in ("mix_match", "same_recording", "mixes") if k in old} | card
+    card = {k: old[k] for k in ("mix_match", "same_recording", "mixes", "taken_back") if k in old} | card
     card["seen"] += [t for t in old.get("seen", []) if "is resting" not in (t.get("why") or "") and t["url"] not in {x.get("url") for x in card["seen"] + card["stems"] + [card["orig"] or {}]}]
     if old.get("ready") and good(card) <= good(old):
         shutil.rmtree(d)
@@ -385,7 +387,7 @@ def settle(L):
             write(f"{L}/orig/{where}/card.json", dict(title=r["title"], artist=r["artist"], same=w, voice=c["voice"], ready=True) | ({} if m is None else dict(mix_match=m, same_recording=m > 0.95)))
 
 
-def library(L, ways, wait, again=False):
+def library(L, ways, wait, again=None):
     end, taken, mine = time.time() + wait, {}, threading.Lock()
     rests.file = f"{L}/src/rests.json"
     inbox = lambda where: f"{L}/orig/.in/" + where.replace("/", "-")
@@ -402,7 +404,7 @@ def library(L, ways, wait, again=False):
             return where, key, r
         for where, key, r in l:  # then those that a site still owes an answer, once it has had its rest
             c = read(f"{L}/orig/{where}/card.json")
-            if where not in taken and c.get("ready") and c.get("voice") == "split" and "same" not in c and (again or owed(c) and all(map(rests.over, owed(c)))) and not os.path.exists(inbox(where)):
+            if where not in taken and c.get("ready") and c.get("voice") == "split" and "same" not in c and (again == [] or where in (again or []) or owed(c) and all(map(rests.over, owed(c)))) and not os.path.exists(inbox(where)):
                 taken[where] = song(r)
                 return where, key, r
 
@@ -437,7 +439,7 @@ if __name__ == "__main__":
         ap.add_argument(f"--{k}", default="")
     for k in ("sec", "wait", "ways"):
         ap.add_argument(f"--{k}", type=float, default=0)
-    ap.add_argument("--again", action="store_true")
+    ap.add_argument("--again", nargs="*")
     p = ap.parse_args()
     if p.library:
         library(os.path.abspath(p.library), p.ways, p.wait, p.again)
