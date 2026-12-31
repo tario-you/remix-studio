@@ -1,6 +1,7 @@
 // The whole studio is drawn here, once for the screen and once for the video.
-import { TRACKS, T, KIT, cut, barSec, called } from './engine.js';
+import { TRACKS, T, kitOf, stepsPer, cut, barSec, called } from './engine.js';
 import { SLOTS } from './keys.js';
+import { AIR, stepName } from './beats.js';
 const C = {
   bg: '#161b1f',
   panel: '#262e34',
@@ -25,7 +26,7 @@ export const LW = 150,
 export const rows = (p) => TRACKS.filter((t) => !p.tracks[t.id].hide);
 export function layout(W, H, video, p, hear) {
   const n = p ? rows(p).length + 1 : 16,
-    beat = !p || !p.tracks.kit.hide, // no beat, no step sequencer
+    beat = !p || !p.tracks.kit.hide || !p.tracks.tk.hide, // no beat, no step sequencer
     list = [...(hear ? ['hear'] : []), ...(beat ? ['rack'] : []), 'roll', 'mix'];
   const narrow = W < 1000,
     two = W < 700,
@@ -261,13 +262,13 @@ function clip(c, S, L, k, hits) {
         const z = b0 + r * P.len;
         if (z + P.len <= k.at) continue;
         if (P.kind === 'steps')
-          KIT.forEach((row, j) =>
+          kitOf(P).forEach((row, j, { length: N }) =>
             (P.rows[row] || []).forEach((v, i) => {
               if (!v) return;
-              const bx = z + i / 16;
+              const bx = z + i / stepsPer(P);
               if (bx < k.at - 1e-6 || bx >= k.at + k.len - 1e-6) return;
               c.globalAlpha = a * (0.4 + 0.6 * v);
-              c.fillRect(xOf(S, L, bx), iy + 2 + (j * (ih - 4)) / 5, Math.max(1.3, S.zoom / 20), Math.max(1.4, (ih - 4) / 5 - 1));
+              c.fillRect(xOf(S, L, bx), iy + 2 + (j * (ih - 4)) / N, Math.max(1.3, S.zoom / 20), Math.max(1.4, (ih - 4) / N - 1));
             }),
           );
         else
@@ -290,7 +291,7 @@ function clip(c, S, L, k, hits) {
   if (hd && W > 24) {
     const nm =
       t.kind === 'fx'
-        ? { hit: 'Hit', impact: 'Hit', whoosh: 'Whoosh', sweep: 'Guzheng sweep', fall: 'Fall' }[k.fx] || 'Riser'
+        ? { hit: 'Hit', impact: 'Hit', whoosh: 'Whoosh', sweep: 'Guzheng sweep', fall: 'Fall', ...AIR }[k.fx] || 'Riser'
         : t.kind === 'audio' || t.kind === 'tex' || t.kind === 'shot'
           ? t.name
           : `${called(p, t.id)} · ${p.pats[k.pat]?.name || ''}${k.band != null && !k.real ? ' · your notes' : ''}`;
@@ -641,24 +642,28 @@ export function paint(c, S, L, hits) {
   if (show('rack')) {
     const r = L.rack;
     panel(c, r, 'Channel rack');
+    const used = new Set(p.clips.filter((k) => !p.tracks[k.tr].hide).map((k) => k.pat));
     chips(
       r,
-      Object.entries(p.pats).filter(([, v]) => v.kind === 'steps'),
+      Object.entries(p.pats)
+        .filter(([k, v]) => v.kind === 'steps' && (v.kit ? used.has(k) : !p.tracks.kit.hide))
+        .sort(([a], [b]) => used.has(b) - used.has(a)), // the ones on the timeline first
       S.beat,
       'beat',
       r.x + 96,
     );
     const B = p.pats[S.beat],
-      nx = 58,
+      nx = B?.kit ? 74 : 58,
       sx = r.x + nx,
       sw = (r.w - nx - 10) / 16,
       y0 = r.y + 32,
       foot = 40,
-      rh = Math.min(38, (r.h - 32 - foot) / 5);
-    S.rackG = { sx, sw, y0, rh };
-    KIT.forEach((k, j) => {
+      kit = kitOf(B),
+      rh = Math.min(38, (r.h - 32 - foot) / kit.length);
+    S.rackG = { sx, sw, y0, rh, n: kit.length };
+    kit.forEach((k, j) => {
       const y = y0 + j * rh;
-      txt(c, k[0].toUpperCase() + k.slice(1), r.x + 10, y + rh / 2 - 2, C.text, F(11));
+      txt(c, stepName(k), r.x + 10, y + rh / 2 - 2, C.text, F(11));
       for (let i = 0; i < 16; i++) {
         const v = B?.rows[k]?.[i] || 0,
           X = sx + i * sw,
@@ -678,7 +683,7 @@ export function paint(c, S, L, hits) {
     knob(c, r.x + 22, ky, 9, p.swing, C.acc);
     txt(c, 'Swing', r.x + 38, ky, C.dim, F(10.5));
     H_(r.x + 6, ky - 16, 72, 32, 'glob', { p: 'swing', cur: 'ns-resize' });
-    knob(c, r.x + 104, ky, 9, p.pump, C.acc);
+    knob(c, r.x + 104, ky, 9, B?.dip ?? p.pump, C.acc);
     txt(c, 'Pump', r.x + 120, ky, C.dim, F(10.5));
     H_(r.x + 88, ky - 16, 72, 32, 'glob', { p: 'pump', cur: 'ns-resize', tip: 'How hard the kick ducks the music' });
   }
@@ -705,6 +710,8 @@ export function paint(c, S, L, hits) {
         'chops',
         'bells',
         'sub',
+        'bounce',
+        'hichop',
       ];
       let X = r.x + 74;
       for (const k of kinds.filter((k) => S.row[k] != null && (k !== 'vocals' || S.song.notes?.vocals))) {
@@ -926,9 +933,9 @@ export function overlay(c, S, L) {
       const q = (((b - k.at + (k.src || 0)) % pt.len) + pt.len) % pt.len;
       if (L.rack && k.pat === S.beat && (!L.tabs || S.tab === 'rack')) {
         const g = S.rackG,
-          i = Math.floor(q * 16);
+          i = Math.floor(q * stepsPer(pt));
         c.fillStyle = 'rgba(255,157,60,.28)';
-        c.fillRect(g.sx + i * g.sw, g.y0 - 4, g.sw, g.rh * 5 + 3);
+        c.fillRect(g.sx + i * g.sw, g.y0 - 4, g.sw, g.rh * g.n + 3);
       }
     }
   if (S.mixG && S.lev && (!L.tabs || S.tab === 'mix'))

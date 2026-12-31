@@ -235,6 +235,28 @@
         color: #d5dde2;
         font: inherit;
       }
+      #beatrows .r {
+        cursor: grab;
+      }
+      #beatrows .of {
+        color: #ff9d3c;
+      }
+      #beatrows .steps {
+        position: relative;
+        margin-top: 7px;
+        background: repeating-linear-gradient(90deg, #1c2328 0 1px, #0000 1px 25%);
+      }
+      #beatrows .steps i {
+        position: absolute;
+        height: 4px;
+        box-sizing: border-box;
+        border-right: 1px solid #262e34;
+        border-radius: 1px;
+        background: #ff8fb8;
+      }
+      #beatrows .steps i.lo {
+        background: #8f9bff;
+      }
       #sounds .r {
         display: flex;
         flex-wrap: wrap;

@@ -49,6 +49,8 @@ Then you change what you want and press **Export MP4**. The video is the studio 
 | Scroll over the piano roll | Move around. With Cmd or Ctrl, zoom |
 | **DJ clips** | Shouts, hooks, MC lines, DJ tags and one-shots. Play one, search the words in English or Chinese, then press Add or drag it onto the timeline |
 | **Keyboards** | Leads, plucks, pianos, bells, stabs and basses from DJ remixes, plus the riffs played on them. Try a sound with the mouse or the computer keys (A to P, Z and X change octave), then press Add or drag it onto the timeline and edit its notes |
+| **TikTok beats** | The soft beats of DJ love songs: kick, clap, hats, bouncy bass, risers and a high voice chop. Play one over your song, press Add or drag it onto the timeline, then click its steps in the channel rack or its notes in the piano roll |
+| **Pump**, with a beat on the timeline | How far the music dips under each kick |
 | Drag a clip, or its edge | Move it, or make it longer or shorter |
 | Shift-drag a clip | Copy it |
 | S | Split the selected clip at the playhead |
@@ -128,6 +130,29 @@ The synth patches in `web/patches.js` come with this repo. Each one copies a sou
 - `amp` is attack, decay, sustain and release.
 - `home` is the riff's major key, 0 for C up to 11 for B. For a minor key, use the major key with the same notes.
 - `notes` are start and length in bars, MIDI note and loudness from 0 to 1.
+
+## TikTok beats
+
+Five beats and seventeen single sounds, all drawn in Web Audio by `web/beats.js`, so nothing is sampled. They follow 58 Douyin DJ versions of love songs, measured one by one:
+
+- 48 of the 58 have a kick on every beat, and 42 of those a clap on 2 and 4.
+- The kick slides from about 195 Hz down to 46 Hz and stops at half a beat. The music dips about 11 dB under it, then jumps back.
+- Of the 48: a bouncing bass in 26, a bass on every half beat in 9, a bass only between kicks in 4, and no fixed bass rhythm in 9.
+
+The shaker, snares, snap and voice chop are made by ear, not measured. The bass follows your song's chords, and the song's own bass goes quiet while it plays.
+
+To use your own recording in place of a built sound, put it in `songs/_beats/` as `<id>.flac` and list it in `songs/_beats/beats.json`:
+
+```json
+{
+  "sounds": [
+    { "id": "my-kick", "for": "tk-kick", "name": "My kick", "row": "Kick", "kind": "kick", "why": "Where it comes from", "steps": [0, 4, 8, 12] }
+  ]
+}
+```
+
+- `for` is the built sound it replaces in every beat you add: `tk-kick`, `tk-clap`, `tk-open` or any other name in `web/beats.js`.
+- `steps` is what Add puts on the timeline, out of 16 steps for 4 kicks.
 
 ## Remix with an AI agent
 

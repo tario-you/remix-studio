@@ -1,5 +1,6 @@
 // The sound: one graph for live play and for export, so the MP4 is what you hear.
 import { SLOTS, files, sound, voice } from './keys.js';
+import { STEP, AIR, beatKit, beatFiles, bounceNote, airNodes } from './beats.js';
 export const SR = 44100,
   FPS = 30;
 export const TRACKS = [
@@ -27,6 +28,9 @@ export const TRACKS = [
   ['bells', 'Bells', 'notes', '#e6c35c'],
   ['sub', '808', 'notes', '#6a7fd6'],
   ['kit', 'Beat', 'steps', '#d98fa5'],
+  ['tk', 'TikTok beat', 'steps', '#ff8fb8'],
+  ['bounce', 'Bounce bass', 'notes', '#8f9bff'],
+  ['hichop', 'High voice chop', 'notes', '#ff9fd6'],
   ['fx', 'Riser + hit', 'fx', '#58c4e8'],
   ['vinyl', 'Vinyl', 'tex', '#a39a8a'],
   ['shout', 'DJ clips', 'shot', '#ff6f9f'], // shouts and hooks from the clips folder, each played once
@@ -68,6 +72,8 @@ export const recorded = (k) =>
       ? { stem: k.stem || T[k.tr].stem, src: k.src }
       : null;
 export const KIT = ['kick', 'snare', 'snap', 'hat', 'shaker'];
+export const kitOf = (P) => P?.kit || KIT; // the sounds in a step pattern, top to bottom
+export const stepsPer = (P) => P?.res || 16; // steps in one bar of the project
 const PUMP = new Set([
   'keys',
   'gtr',
@@ -87,7 +93,10 @@ const PUMP = new Set([
   'bells',
   'chops',
   ...SLOTS,
+  'bounce',
+  'hichop',
 ]);
+const OWN_BASS = ['ebass', 'bass']; // the song's bass is quiet while a bounce bass plays: two at once turn to mud
 export const db = (v) => 10 ** (v / 20);
 export const cut = (v) => 120 * (20000 / 120) ** v; // knob 0..1 -> Hz
 export const barSec = (p) => 240 / p.bpm;
@@ -212,7 +221,7 @@ function makeSounds() {
     for (let i = 0; i < c.length; i++) c[i] *= g;
   });
   const vinyl = wrap(dust, 9000);
-  return { kit: K, tex: { vinyl: buf([vinyl]) }, boom, noise, ir: buf(ir) };
+  return { kit: { ...K, ...beatKit((c) => buf(c)) }, tex: { vinyl: buf([vinyl]) }, boom, noise, ir: buf(ir) };
 }
 
 export class Assets {
@@ -259,6 +268,7 @@ export class Assets {
       .filter((k) => !p.tracks[k].hide)
       .flatMap((k) => this.meta[PLAYS[k][0]].map((n) => PLAYS[k][0] + n[0]));
     if (!p.tracks.fx.hide) want.push(...p.clips.filter((c) => this.meta.fx[c.fx]).map((c) => c.fx));
+    want.push(...beatFiles(p).map((k) => `beat/${k}`));
     if (!p.tracks.shout?.hide) want.push(...p.clips.filter((c) => c.shot).map((c) => `shot/${c.shot}`));
     for (const k of SLOTS)
       if (p.tracks[k]?.inst && !p.tracks[k].hide) want.push(...files(sound(p.tracks[k].inst)).map((f) => `key/${f}`));
@@ -270,7 +280,9 @@ export class Assets {
             ? `/songs/_clips/${n.slice(5)}.flac`
             : n.startsWith('key/')
               ? `/songs/_keys/${n.slice(4)}.flac`
-              : `/kit/${n}.flac`,
+              : n.startsWith('beat/')
+                ? `/songs/_beats/${n.slice(5)}.flac`
+                : `/kit/${n}.flac`,
         );
         if (!r.ok) throw new Error(`Could not read ${n}`);
         this.smp[n] = await new OfflineAudioContext(2, 1, SR).decodeAudioData(await r.arrayBuffer());
@@ -286,7 +298,7 @@ export class Assets {
         .filter((c) => recorded(c) && !p.tracks[c.tr].hide)
         .map((c) => [c, recorded(c)])
         .map(([c, r]) => [r.stem, Math.max(0, this.sec(r.src)), Math.min(this.dur, this.sec(r.src + c.len))]);
-    if (this.chop && p.clips.some((c) => c.tr === 'chops')) want.push(['vocals', this.chop.a, this.chop.b]);
+    if (this.chop && p.clips.some((c) => c.tr === 'chops' || c.tr === 'hichop')) want.push(['vocals', this.chop.a, this.chop.b]);
     for (const [stem, a, b] of want) {
       const t = { stem };
       if (this.find(t.stem, a, b)) continue;
@@ -485,9 +497,8 @@ export class Graph {
         n.stop(at + 0.07);
       } catch {}
     }
-    for (const a of [this.sweep.frequency, this.pump.gain]) {
-      a.cancelScheduledValues(at);
-    }
+    for (const a of [this.sweep.frequency, this.pump.gain, ...OWN_BASS.map((k) => this.S[k].in.gain)]) a.cancelScheduledValues(at);
+    for (const k of OWN_BASS) this.S[k].in.gain.setTargetAtTime(1, at, 0.02);
     this.pump.gain.setTargetAtTime(1, at, 0.02);
   }
   note(tr, p, song, midi, t, d, v, prev) {
@@ -518,7 +529,7 @@ export class Graph {
     let end,
       os = [],
       into = g;
-    if (tr === 'chops') {
+    if (tr === 'chops' || tr === 'hichop') {
       // one held vowel, played like a key
       const h = this.A.chop,
         r = h && this.A.find('vocals', h.a, h.b);
@@ -532,6 +543,12 @@ export class Graph {
       n.connect(g).connect(out);
       this._keep(n, g);
       n.start(t, h.a - r.a, h.b - h.a);
+      return;
+    }
+    if (tr === 'bounce') {
+      const n = bounceNote(c, f, t, d, v);
+      n.g.connect(out);
+      this._keep(n.o, n.g);
       return;
     }
     if (PLAYS[tr]) {
@@ -693,10 +710,18 @@ export class Graph {
     n.start(t0);
     n.stop(t1 + 0.1);
   }
-  hit(name, t, v, p) {
+  hit(name, t, v, tr = 'kit', beat = 0) {
+    const b = this.A.kit[name] || this.A.smp?.[`beat/${name}`];
+    if (!b) return;
     const g = new GainNode(this.ctx, { gain: v }),
-      s = new AudioBufferSourceNode(this.ctx, { buffer: this.A.kit[name], playbackRate: name === 'kick' ? 0.9 : 1 });
-    s.connect(g).connect(this.S.kit.in);
+      s = new AudioBufferSourceNode(this.ctx, { buffer: b, playbackRate: name === 'kick' ? 0.9 : 1 }),
+      hold = STEP[name]?.hold;
+    if (hold) {
+      // cut off in time for the bass
+      g.gain.setValueAtTime(v, t + hold * beat);
+      g.gain.setTargetAtTime(0, t + hold * beat, 0.014);
+    }
+    s.connect(g).connect(this.S[tr].in);
     this._keep(s, g).start(t);
   }
   // everything that starts in bars [a,b); `first` also picks up what is already sounding at a. at(bar) -> context time
@@ -719,6 +744,10 @@ export class Graph {
           n.connect(g).connect(this.S.fx.in);
           this._keep(n, g);
           n.start(at(s));
+        } else if (AIR[k.fx]) {
+          const { n, g } = airNodes(c, this.A, k, Math.max(now, at(s)), at(e), (s - k.at) / k.len);
+          g.connect(this.S.fx.in);
+          this._keep(n, g);
         } else if (this.A.meta?.fx[k.fx]) {
           const b = this.A.smp[k.fx];
           if (!b) continue;
@@ -804,12 +833,20 @@ export class Graph {
         const z = base + r * P.len;
         if (r < 0) continue;
         if (P.kind === 'steps') {
-          for (const row of KIT)
+          const res = stepsPer(P),
+            beat = (4 / res) * bs;
+          for (const row of kitOf(P))
             (P.rows[row] || []).forEach((v, i) => {
-              const x = z + i / 16;
+              const x = z + i / res;
               if (!v || x < lo - 1e-6 || x >= hi - 1e-6) return;
-              const tm = at(x + (i % 2 ? p.swing / 32 : 0));
-              this.hit(row, tm, v, p);
+              const tm = at(x + (i % 2 ? p.swing / (2 * res) : 0));
+              this.hit(row, tm, v, k.tr, beat);
+              if (STEP[row]?.dips && P.dip && !p.tracks[k.tr].mute) {
+                // the music stays down for as long as the kick lasts, then jumps back
+                const q = this.pump.gain;
+                q.setTargetAtTime(1 - 0.9 * v * P.dip, tm, 0.008);
+                q.setTargetAtTime(1, tm + 0.45 * beat, 0.022);
+              }
               if (row === 'kick' && !p.tracks.kit.mute && !p.tracks.kit.hide) {
                 const q = this.pump.gain;
                 q.setTargetAtTime(1 - 0.75 * v * p.pump, tm, 0.012);
@@ -837,7 +874,14 @@ export class Graph {
           }
       }
     }
-    if (p.pump > 0 && (p.tracks.kit.hide || p.tracks.kit.mute)) {
+    const low = p.tracks.bounce.hide || p.tracks.bounce.mute ? [] : p.clips.filter((k) => k.tr === 'bounce'),
+      turns = new Set(low.flatMap((k) => [k.at, k.at + k.len]).filter((x) => x >= a && x < b));
+    if (first) turns.add(a);
+    for (const x of turns) {
+      const over = low.some((k) => x >= k.at - 1e-6 && x < k.at + k.len - 1e-6);
+      for (const t of OWN_BASS) this.S[t].in.gain.setTargetAtTime(over ? 0 : 1, Math.max(now, at(x)), 0.012);
+    }
+    if (p.pump > 0 && (p.tracks.kit.hide || p.tracks.kit.mute) && (p.tracks.tk.hide || p.tracks.tk.mute)) {
       // no kick to duck to: dip where the kicks would be instead
       const q = this.pump.gain,
         D = p.duck || 4;

@@ -4,6 +4,7 @@ import { layout, paint, overlay, barAt, xOf, rows, rollPat, sung } from './view.
 import { DJ, SOUNDS, MORE } from './sounds.js';
 import { SLOTS } from './keys.js';
 import { keyPanel } from './keypanel.js';
+import { beatPanel, OWN } from './beatpanel.js';
 const $ = (s) => document.querySelector(s),
   cv = $('#c'),
   cx = cv.getContext('2d', { alpha: false }),
@@ -96,7 +97,7 @@ const wants = (p) => {
     const r = recorded(c);
     if (r && !p.tracks[c.tr].hide) span(r.stem, S.song.t0 + r.src * sb, S.song.t0 + (r.src + c.len) * sb);
   }
-  if (S.song.chop && !p.tracks.chops.hide) span('vocals', S.song.chop.a, S.song.chop.a + S.song.chop.d);
+  if (S.song.chop && (!p.tracks.chops.hide || !p.tracks.hichop.hide)) span('vocals', S.song.chop.a, S.song.chop.a + S.song.chop.d);
   return `use=${[...use].sort()}&now=${[...on].sort()}`;
 };
 const asked = new Set();
@@ -231,7 +232,7 @@ const pickPats = () => {
 const newId = () => `u${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`;
 
 async function open(song) {
-  await Promise.all([loadShots(), keys.load()]);
+  await Promise.all([loadShots(), keys.load(), beats.load()]);
   S.side ??= shots.all.length ? 'clips' : 'sounds';
   player?.stop();
   id = song;
@@ -634,6 +635,7 @@ const sides = (el) => {
   for (const [k, l] of [
     ['clips', 'DJ clips'],
     ['keys', 'Keyboards'],
+    ['beats', 'TikTok beats'],
     ['sounds', 'Sounds and effects'],
   ]) {
     const b = el('button', (S.side || 'sounds') === k ? 'on' : '', l);
@@ -744,6 +746,7 @@ function list() {
     focus = document.activeElement?.dataset?.k;
   if (S.side === 'clips') return clipList(n);
   if (S.side === 'keys') return keys.list(n);
+  if (S.side === 'beats') return beats.list(n);
   const el = (t, c, x) => {
     const e = document.createElement(t);
     if (c) e.className = c;
@@ -981,11 +984,11 @@ function list() {
       u.setAttribute('aria-label', `Use ${f.name}`);
       u.onclick = () => {
         mark();
-        // DJ clips and keyboards stay when the feel changes
-        const own = ['shout', ...SLOTS],
+        // DJ clips, keyboards and TikTok beats stay when the feel changes
+        const own = ['shout', ...SLOTS, ...OWN],
           was = S.p;
         S.p = fresh(f.id, was);
-        for (const c of was.clips.filter((c) => c.shot || SLOTS.includes(c.tr))) {
+        for (const c of was.clips.filter((c) => own.includes(c.tr))) {
           S.p.clips.push(c);
           if (c.pat) S.p.pats[c.pat] = was.pats[c.pat];
         }
@@ -1186,9 +1189,10 @@ const down = {
   glob: (h, e) =>
     vdrag(
       e,
-      () => S.p[h.p],
+      () => (h.p === 'pump' ? S.p.pats[S.beat]?.dip : null) ?? S.p[h.p],
       (v) => {
-        S.p[h.p] = v;
+        if (h.p === 'pump' && S.p.pats[S.beat]?.dip != null) S.p.pats[S.beat].dip = v;
+        else S.p[h.p] = v;
       },
       1,
       0,
@@ -1629,8 +1633,10 @@ addEventListener('drop', (e) => {
   const f = e.dataTransfer.files[0],
     a = shots.all.find((x) => x.id === e.dataTransfer.getData('text/x-clip')),
     k = e.dataTransfer.getData('text/x-keys'),
+    tk = beats.find(e.dataTransfer.getData('text/x-beat')),
     b = Math.round(barAt(S, L, e.offsetX) * 4) / 4;
-  if (k && e.target === cv) keys.put(...keys.find(k), b);
+  if (tk && e.target === cv) beats.put(tk, b);
+  else if (k && e.target === cv) keys.put(...keys.find(k), b);
   else if (a && e.target === cv) putShot(a, b);
   else if (f) addSong(f);
 });
@@ -1652,6 +1658,7 @@ const keys = keyPanel({
     if (S.playing) play();
   },
 });
+const beats = beatPanel({ S, mk, sides, mutate, hear, only, player: () => player, grow, size, newId });
 size();
 // the piano roll keeps up with the song: same track, whichever clip is playing, the page the playhead is on
 const follow = (S, b) => {
@@ -1709,6 +1716,7 @@ window.studio = {
   shots,
   loadShots,
   keys,
+  beats,
   render: (o) => renderMix(o || S.p, S.song, player.A),
   get player() {
     return player;
