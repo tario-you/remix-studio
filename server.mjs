@@ -488,7 +488,10 @@ const inIt = (id) =>
     more:
       songs.reduce((n, x) => n + x.stems.length, 0) + real.length - (real.some((x) => x.voice && x.name === 'Voice') ? 1 : 0),
   }));
+// when the page's own code last changed, so an open page knows it is old
+const code = () => Math.max(...fs.readdirSync(path.join(ROOT, 'web')).map((f) => fs.statSync(path.join(ROOT, 'web', f)).mtimeMs));
 const library = () => ({
+  code: code(),
   lists: lists(),
   ready: ready().map((s) => {
     const { mix, more } = inIt(s.id);

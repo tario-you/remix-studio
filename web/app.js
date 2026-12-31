@@ -1792,7 +1792,7 @@ function frame() {
 }
 const all = await J('/api/songs');
 if (all.length) await open(q.get('song') && all.some((s) => s.id === q.get('song')) ? q.get('song') : all[0].id);
-else library.show();
+if (!all.length || sessionStorage.getItem('song')) library.show(); // the second: the page took new code by itself
 requestAnimationFrame(frame);
 window.studio = {
   example,
