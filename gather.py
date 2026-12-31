@@ -93,7 +93,7 @@ class Song:
         sung, band_, bare = (f"{A} {T} studio acapella", f"{A} {T} official instrumental", f"{A} {T}") if west else (f"{A} {T} 干声 清唱", f"{A} {T} 伴奏", f"{A} {T}")
         # one thread a site, so that no site is asked two things at once
         asks = dict(
-            NetEase=(s.netease, [bare, f"{T} 伴奏 {A}"]),
+            NetEase=(s.netease, [bare, f"{T} 伴奏 {A}", f"{T} 伴奏"]),
             YouTube=(f["youtube"], [bare, band_, sung, f"{A} {T} stems isolated drums bass"]),
             Bilibili=(f["bilibili"], [f"{bare} 无损", f"{A} {T} 原版伴奏", f"{A} {T} 干声 分轨" if not west else sung]),
             SoundCloud=(f["soundcloud"], [bare, f"{A} {T} acapella" if west else band_]),
@@ -263,12 +263,13 @@ def gather(title, artist, sec, d, src, mix="", **more):
             spread.append((count[e["site"]] > 1, len(spread), e))
         origs = s.some([e for *_, e in sorted(spread, key=lambda x: x[:2])], 2, d)
         n = origs[0]["real_sec"] if origs else s.sec
-        # its instrumentals: first those as long as the song itself and by the same names, which are of the same release
+        # its instrumentals: first those as long as the song itself and by the same names, which are of the same release, and then
+        # those as long by another name: a cover is often sung over the very same band
         twin = lambda e: s.theirs(e) and far(e, n) < 0.6
         l = [e for e in all_ if e["kind"].startswith("instrumental") and not re.search(KEYS, e["more"]) and far(e, n) <= 25 and 45 < e["sec"] < 900 and (s.theirs(e) or far(e, n) <= 4)]
         # or as long as another version he sang and gives away: then that version comes too
         pair = lambda e: next((x for x in all_ if x["kind"] == "orig" and x["site"] == e["site"] and s.theirs(x) and s.theirs(e) and far(x, e["sec"]) < 0.3 and not x.get("paid")), None) if e["site"] in ("NetEase", "Kugou") and not e.get("paid") else None
-        l.sort(key=lambda e: (-(5 * twin(e) + 3 * bool(pair(e)) + 3 * s.theirs(e) + 2 * official(e) - far(e, n) / 6 - 2 * bool(re.search("消音|去人声|去除人声|ai", e["more"]))), e["n"]))
+        l.sort(key=lambda e: (-(5 * twin(e) + 3 * bool(pair(e)) + 3 * s.theirs(e) + 2.5 * (far(e, n) < 0.6) + 2 * official(e) - far(e, n) / 6 - 2 * bool(re.search("消音|去人声|去除人声|ai", e["more"]))), e["n"]))
         free_twins = [e for e in l if twin(e) and not e.get("paid")]
         insts = s.some(l, 3 if free_twins else 4, d) if origs else []
         origs += s.some([x for x in {x["url"]: x for x in map(pair, insts) if x}.values() if "file" not in x and "bad" not in x], 2, d)
