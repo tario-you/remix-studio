@@ -11,7 +11,7 @@ gets the sheets of all its songs. A DJ repeats, cuts and slows lines: each line 
 What no sheet has stays as it was heard, and is marked (h).
 --ask then looks for the sheets that are still missing on NetEase and lrclib, by the song's name and by the words heard, and
 does it again; --find only looks. --jobs=N shares the work among N processors."""
-import bisect, collections, html, json, multiprocessing, os, re, sqlite3, sys, time, urllib.parse, urllib.request
+import bisect, collections, html, json, multiprocessing, os, re, sqlite3, subprocess, sys, time, urllib.parse, urllib.request
 import numpy as np, zhconv
 from pypinyin import lazy_pinyin
 
@@ -189,15 +189,34 @@ def in_step(hits, sheet_, at):
     return best[1:] if best[0] >= max(8, 0.75 * len(P)) else None
 
 
-def fill(lines, sheet_, step, at, free, end):
-    """The lines of a timed sheet that were not made out by ear, put where the sheet says they are sung."""
+def voiced(key):
+    """Is there any voice between two seconds of the song? A line that was not made out by ear may not be put on silence."""
+    f = next((f"{S}{key}/vocals{e}" for e in (".flac", ".pcm") if os.path.exists(f"{S}{key}/vocals{e}")), None)
+    if not f:
+        return lambda a, b: True
+    raw = ["-f", "s16le", "-ar", "44100", "-ac", "2"] if f.endswith(".pcm") else []
+    x = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", *raw, "-i", f, "-ac", "1", "-ar", "2000", "-f", "s16le", "-"], capture_output=True).stdout, np.int16) / 32768
+    r = np.sqrt((x[: len(x) // 200 * 200].reshape(-1, 200) ** 2).mean(1))  # ten a second
+    if not (r > 1e-3).any():
+        return lambda a, b: True
+    low = np.percentile(r[r > 1e-3], 70) * 0.06
+
+    def on(a, b):
+        w = r[max(0, int(a * 10) - 3) : max(int(b * 10), int(a * 10) + 3) + 3]
+        return len(w) > 0 and np.percentile(w, 85) >= low
+
+    return on
+
+
+def fill(lines, sheet_, step, at, free, end, on):
+    """The lines of a timed sheet that were not made out by ear, put where the sheet says they are sung, if anybody sings there."""
     v, m = step
     L = [(v * s + m, t) for s, t in sheet_ if s is not None]
     out = []
     for (a, t), (z, _) in zip(L, L[1:] + [(1e9, "")]):
         n = len(words(t))
         b = min(z - 0.05, a + v * max(1.6, 0.42 * n))
-        if n < 2 or a < 0 or b > end or b - a < 0.5 or any(min(b, y) - max(a, x) > 0.4 * min(b - a, y - x) or t == u and abs(a - x) < 3 for x, y, u, _ in lines + out):
+        if n < 2 or a < 0 or b > end or b - a < 0.5 or not on(a, b) or any(min(b, y) - max(a, x) > 0.4 * min(b - a, y - x) or t == u and abs(a - x) < 3 for x, y, u, _ in lines + out):
             continue
         mine = (at[:, 0] >= a - 0.6) & (at[:, 1] <= z + 0.3) & free
         free[mine] = False
@@ -236,6 +255,7 @@ def song(key, heard, sheets, index):
         return dict(lines=[], sheets=[], sung=0, known=0)
     at, part, plain = np.array([x[:2] for x in w], float), [x[3] for x in w], [x[4] for x in w]
     c, free, out, used = coded(plain), np.ones(len(w), bool), [], []
+    on, said = voiced(key), collections.defaultdict(set)
     end = max(p["b"] for p in heard)
     # the songs known to be in a medley, each in its own stretch: its lines where they were laid by hand, else a few words are enough
     own = []
@@ -254,6 +274,7 @@ def song(key, heard, sheets, index):
         if v < 2.5:
             continue
         used.append(i)
+        said[i] |= {" ".join(words(t)) for *_, t in hits}
         for b, a, _, t in hits:
             free[a:b] = False
             out.append((float(at[a, 0]), float(at[b - 1, 1]), t, 0))
@@ -271,14 +292,21 @@ def song(key, heard, sheets, index):
         # of sheets that fit as well, the one with a name that is no cover and is best loved
         (hits, v), i = max((x for x in tries if x[0][1] > top * 0.97), key=lambda x: (bool(sheets[x[1]]["title"]), not sheets[x[1]]["cover"], sheets[x[1]]["love"], x[0][1]))
         used.append(i)
+        said[i] |= {" ".join(words(t)) for *_, t in hits}
         hits = hits + between(hits, [t for _, t in sheets[i]["lines"]], at, free)
         for b, a, _, t in hits:
             free[a:b] = False
             out.append((float(at[a, 0]), float(at[b - 1, 1]), t, 0))
-        step = in_step(hits, sheets[i]["lines"], at)
+        # one line sung again and again is in many songs, and says nothing of where the others are
+        step = in_step(hits, sheets[i]["lines"], at) if len({" ".join(words(t)) for *_, t in hits}) >= 4 else None
         if step:
-            out += fill(out, sheets[i]["lines"], step, at, free, end + 3)
+            out += fill(out, sheets[i]["lines"], step, at, free, end + 3, on)
     known = int((~free).sum())
+    # a song with nothing here that is not in another one's sheet too is not here
+    whole = {i: f" {' '.join(' '.join(words(t)) for _, t in sheets[i]['lines'])} " for i in used}
+    for i in sorted(used, key=lambda i: len(said[i])):
+        if len(said[i]) < 4 and any(j != i and all(f" {x} " in whole[j] for x in said[i]) for j in used):
+            used.remove(i)
     edge = np.flatnonzero(np.diff(np.concatenate([[0], free.astype(int), [0]])))
     out += [(float(at[a, 0]), float(at[b - 1, 1]), t, 1) for a, b, t in as_heard([x[2] for x in w], at, part, list(zip(edge[::2], edge[1::2])))]
     lines = []
