@@ -18,7 +18,8 @@ videos   YouTube titles with the clip's line in them name the song; title: that 
 catalog  a catalog marks this very recording an original
 "own_version": true marks a whole song in another singer's voice, no DJ's cut (恋人 by 李荣浩), or
 one version of a song that four or more singers are each marked first for (Jingle Bells): keep that voice.
-"stand_in" is the length of the file listened to when it is not his clip but another version found by the clip's title.
+"stand_in" is the length of the file listened to when it is not his clip but another version found by the clip's title;
+all that is heard in it is one way, "stand-in".
 "file_is" is set when the audio we hold is some other song than the clip it stands for. The clip's own name alone only says
 where to look. Which recording came first is what the catalogs say of it: Kugou and NetEase mark originals."""
 
@@ -389,6 +390,13 @@ def qq(title, artist):
     t = kept(f"qq:{title}|{artist}", make) or ""
     lines = [(int(m) * 60 + float(x), w) for m, x, l in re.findall(r"\[(\d+):(\d+(?:\.\d+)?)\](.*)", t) if (w := words_of(l))]
     return words_of(t), writers(t), lines
+
+
+def length(path):
+    import av
+
+    with av.open(path) as c:
+        return (c.duration or 0) / 1e6
 
 
 def talk(title, artist):
@@ -854,7 +862,7 @@ def find(heard, marks, title, artist, sec, told=()):
         c["like"] = max(share(own, c["lyric"]), share(c["lyric"], own)) if own and c["lyric"] else 0
     kin = [c for c in kin if c is top or c["like"] > 0.35 or (not c["lyric"] and core(c["title"]) == core(top["title"]) and not own)]
     votes = Counter(core(c["of"]["title"]) + "|" + flat(c["of"]["artist"]) for c in kin if c["of"])
-    firsts = Counter(w for c in kin if c["first"] for w in set(who(c["artist"])))
+    firsts = Counter(w for _, w in {(c["at"], w) for c in kin if c["first"] for w in who(c["artist"])})  # each shop has one say
     wrote = {w for c in kin for w in c.get("by") or []}
     days = sorted(c["day"] for c in kin if c.get("day"))
     whens = sorted(c["when"] for c in kin if c["when"] and (not text or c["share"] > 0.85 * most))
@@ -943,10 +951,21 @@ def origin(title, artist, sec=0, file="", voice="", key="", card=""):
     if file and not pieces and (out["ways"] < 2 or not any(h.startswith("sound") for h in out["how"])) and (not out.get("same") or "name another" in " ".join(out["how"])):
         pieces = transcribe(voice or file, key, 3 if own else 6)
         out, best, kin = look()
-    if out["ways"] < 2 and not out.get("same") and (people := talk(title, artist)):
+    # what is heard in a stand-in says less, so then the comments and the video titles are asked as well
+    long = length(file) if file and file != voice and sec else 0
+    other = bool(long) and abs(long - float(sec)) > 6
+    thin = lambda: out["ways"] - (len({"sound", "words"} & set(out.get("proof") or [])) if other else 0) < 2 and not out.get("same")
+    if thin() and (people := talk(title, artist)):
         out, best, kin = look()
-    if out["ways"] < 2 and not out.get("same") and (films := videos(title)):
+    if thin() and (films := videos(title)):
         out, best, kin = look()
+    if other:
+        out["stand_in"] = round(long)
+        if not out.get("same") and {"sound", "words"} & set(out.get("proof") or []):  # Superstar (DJ版) can be S.H.E's or Joe Stone's: the title found the file, so it is one way
+            out["proof"] = [p for p in out["proof"] if p not in ("sound", "words")] + ["stand-in"]
+            out["ways"] = len(out["proof"])
+            out["sure"] = sure_of(out["ways"], out.get("first_known"))
+            out["how"].append(f"stand-in: the file is not his clip but a version found by its title, {long:.0f} s long, so all that is heard in it is one way")
     if told := [t for t in people if len(t) <= 45 and re.search("《|(?:原曲|原版|伴奏|旋律|原名|歌名)(?:名)?(?:应该|好像|就)?(?:是|[:：])|原曲$", t) and not re.search("什么|啥|哪|有没有|求|吗", t)][:6]:
         out["people"] = told  # what they say of it, for whoever checks by hand: "the beat is 一格格"
     out["parts"] = parts(out, best, kin, hits, pieces, timed, artist, card, title)
@@ -1298,13 +1317,6 @@ def judge(title, artist, sec, marks, heard, own, by, shop="QQ Music", people=(),
 
 
 # ---------------------------------------------------------------- run
-def length(path):
-    import av
-
-    with av.open(path) as c:
-        return (c.duration or 0) / 1e6
-
-
 def library(root):
     global db
     lib = os.path.join(root, "_library")
@@ -1355,10 +1367,6 @@ def library(root):
             return
         if not f or (s["key"] in swapped and not any(kept(f"{x}:{s['key']}", list) for x in ("heard", "sung", "apart"))):
             r["how"] = ["no audio: by its name only"] + r.get("how", [])
-        elif f == v:
-            pass  # only the layers are left, so its own length is not known
-        elif s.get("sec") and abs((n := length(f)) - float(s["sec"])) > 6:
-            r["stand_in"] = round(n)  # not his clip but a file found by its title: what is heard in it says less
         with wl, open(out + ".lock", "w") as held:  # two runs may write side by side
             fcntl.flock(held, fcntl.LOCK_EX)
             now = json.load(open(out)) if os.path.exists(out) else {}
@@ -1383,7 +1391,7 @@ def library(root):
         for k in l:
             for t in l:
                 r, o = now[k], now[t]
-                if t != k and r.get("title") and o.get("title") and core(r["title"]) == core(o["title"]) and same_who(r["artist"], o["artist"]) and (new := [p for p in o.get("proof", []) if p not in r.get("proof", [])]):
+                if t != k and not r.get("stand_in") and not o.get("stand_in") and r.get("title") and o.get("title") and core(r["title"]) == core(o["title"]) and same_who(r["artist"], o["artist"]) and (new := [p for p in o.get("proof", []) if p not in r.get("proof", [])]):
                     r["how"] += [f"its twin {songs[t]['title']}, the same file: {h}" for h in o["how"] if any(p in h.split(":")[0] for p in new)]
                     r["proof"] = r.get("proof", []) + new
                     r["ways"], r["sure"] = len(r["proof"]), sure_of(len(r["proof"]), "no catalog" not in " ".join(r["how"]))
