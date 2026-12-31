@@ -275,9 +275,17 @@ def song(key, heard, sheets, index):
             continue
         used.append(i)
         said[i] |= {" ".join(words(t)) for *_, t in hits}
+        rest = free & ~here
+        free &= here  # between and fill may only take what is heard where this song plays
+        hits = hits + between(hits, [t for _, t in sheets[i]["lines"]], at, free)
         for b, a, _, t in hits:
             free[a:b] = False
             out.append((float(at[a, 0]), float(at[b - 1, 1]), t, 0))
+        step = in_step(hits, sheets[i]["lines"], at) if len(said[i]) >= 4 else None
+        if step:
+            inside = lambda a, b: on(a, b) and any(p - 1 <= a and b <= q + 1 for p, q in x["at"])
+            out += fill(out, sheets[i]["lines"], step, at, free, end + 3, inside)
+        free |= rest
     for _ in range(6):  # a medley has a sheet for each of its songs
         n = collections.Counter()
         for i, g in enumerate(trios(plain)):
