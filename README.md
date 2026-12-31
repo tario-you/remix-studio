@@ -56,7 +56,7 @@ Then you change what you want and press **Export MP4**. The video is the studio 
 | Scroll over the piano roll | Move around. With Cmd or Ctrl, zoom |
 | **DJ clips** | Movie lines, spoken lines, anime voices and hooks. Play one, search the words in English or Chinese, then press Add or drag it onto the timeline |
 | **Keyboards** | The soft leads, plucks and chords of Douyin DJ versions, plus the riffs played on them. Try a sound with the mouse or the computer keys (A to P, Z and X change octave), then press Add or drag it onto the timeline and edit its notes |
-| **Stems** | Every stem of the open song on its own: its waveform, a play button, and whether it is in the remix. Click a waveform to play from there. Real recordings found for the song, its voice and its instrumental, are listed first. Where a song has both, **Use this** puts the real voice in the remix instead of the split one, and back |
+| **Stems** | Every stem of the open song on its own: play it, press its waveform to jump, and add it to the remix or take it out. A DJ mix lists the songs inside it first. Where the real voice was found, **Add** beside it puts it in the remix instead of the split one |
 | **Lyrics** | What is sung in the open song, or in the one picked in the song list, line by line. Press a line to hear the song from there; the line being sung lights up. The search looks through the lyrics of every song, as written, in pinyin, or by characters that sound the same. |
 | **TikTok beats** | The soft beats of DJ love songs: kick, clap, hats, bouncy bass, risers and a high voice chop. Play one over your song, press Add or drag it onto the timeline, then click its steps in the channel rack or its notes in the piano roll |
 | **Pump**, with a beat on the timeline | How far the music dips under each kick |
@@ -71,7 +71,7 @@ Then you change what you want and press **Export MP4**. The video is the studio 
 
 ## Songs
 
-**Songs** opens the library. The studio finds and downloads every song on your lists by itself, a few at a time, so there is nothing to fetch. Press **Play** on a song to hear it from its best part, and **Stems** to list its stems and hear each on its own, without opening it. **Lyrics** shows its words at the side, and the search box finds songs by their lyrics too. Press **Remix** and it splits the song into layers and opens it: a few minutes the first time, at once after that. When a DJ's edit is nowhere, you get another version, and the row says so. You can also add a file of your own.
+**Songs** opens the library: every song with its cover, and beside the list the song you pick. The studio finds and downloads every song on your lists by itself, so there is nothing to fetch. Press a cover to hear the song from its best part. Pick a song to hear each of its stems and read its lyrics, and press **Remix this song** to open it. A DJ mix shows the songs it is made of: a strip with when each is heard, and each song's own stems. Where the exact piece of the original that the DJ took is known, Play repeats just that piece, and **Whole song** plays all of it. The search box finds songs by title, singer or a line of the lyrics. When a DJ's edit is nowhere, you get another version. You can also add a file of your own.
 
 The lists are yours to fill, in `songs/_library/lists.json`:
 
@@ -101,6 +101,7 @@ uv run subtract.py --orig orig.webm --inst inst.m4a --out vocals.wav
 
 - `stems.py` gets the original recording, its official instrumental and every other real stem, and keeps the best of each. `card.json` says where each came from and how it measured.
 - `hear.py` writes down what is sung in each voice and when; `lyrics.py` then finds the published lyrics of what was heard and lays them over the song line by line, also where a DJ repeats, cuts or slows them. Lines no published lyric has stay as heard, in grey.
+- `python3 covers.py` finds the cover of every song in the library, and of every song inside a mix.
 - For many songs, `gather.py --library DIR` only looks and downloads, which is light; `stems.py --judge` measures the folders it filled, on another computer if you like; `gather.py --settle DIR` puts what won in place.
 - `subtract.py` lines the original up with its instrumental to a fraction of a sample and takes one from the other. What is left is the voice as it was recorded.
 - Nothing is taken by its name. Many an "official instrumental" is the song with its voice cut out by a splitter; the card says so, and it is not used. A pair that leaves more than -15 dB where nobody sings is not called a stem.

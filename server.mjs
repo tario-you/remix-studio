@@ -16,6 +16,7 @@ process.env.PATH += `:/opt/homebrew/bin:/usr/local/bin:${os.homedir()}/.local/bi
 for (const d of [SONGS, OUT]) fs.mkdirSync(d, { recursive: true });
 const MIME = {
   html: 'text/html; charset=utf-8',
+  jpg: 'image/jpeg',
   js: 'text/javascript',
   json: 'application/json',
   mp4: 'video/mp4',
@@ -290,18 +291,25 @@ const parts = (id) => {
   const d = dir(id),
     s = read(path.join(d, 'song.json'), null);
   if (!s) throw new Error('This song is not ready');
-  const { from, real = [], songs = [] } = read(path.join(d, 'stems.json'), {});
-  return { dur: s.dur, start: best(s), stems: s.stems, n: s.peaks, from, real, songs };
+  const { from, real = [], songs = [], swap } = read(path.join(d, 'stems.json'), {}),
+    c = covers().inside;
+  for (const x of songs) x.cover = coverOf(c[`${x.title}|${x.artist}`]);
+  return { dur: s.dur, start: best(s), stems: s.stems, n: s.peaks, from, real, songs, swap };
 };
 function preview(q, r, id, u) {
   const d = dir(id),
     { start, stems, real, songs } = parts(id),
     part = u.searchParams.get('part') || 'song',
-    own = [...real, ...songs.flatMap((x) => x.stems)].find((x) => x.file === part),
-    at = Math.max(0, Math.min(u.searchParams.has('at') ? +u.searchParams.get('at') || 0 : start, (own?.sec ?? 1e9) - 5)),
+    inner = songs.flatMap((x) => x.stems).find((x) => x.file === part), // of another song, so this one's best second says nothing
+    own = inner || real.find((x) => x.file === part),
+    at = Math.max(
+      0,
+      Math.min(u.searchParams.has('at') ? +u.searchParams.get('at') || 0 : inner ? 0 : start, (own?.sec ?? 1e9) - 0.5),
+    ),
+    to = +u.searchParams.get('to') || 0, // only this far: a bit that is played round and round
     use = part === 'song' ? stems : stems.filter((s) => s === part);
   if (!own && !use.length) throw new Error('No such stem');
-  const from = (f) => ['-ss', at.toFixed(3), '-i', f],
+  const from = (f) => ['-ss', at.toFixed(3), ...(to > at ? ['-t', (to - at).toFixed(3)] : []), '-i', f],
     ins = own
       ? from(path.join(d, own.file))
       : use.flatMap((s) => {
@@ -309,11 +317,11 @@ function preview(q, r, id, u) {
           return fs.existsSync(f) ? ['-f', 's16le', '-ar', '44100', '-ac', '2', ...from(f)] : from(path.join(d, `${s}.flac`));
         }),
     mix = use.length > 1 ? ['-filter_complex', `amix=inputs=${use.length}:normalize=0`] : ['-map', '0:a:0'],
-    out = ['-c:a', 'libmp3lame', '-b:a', '192k', '-f', 'mp3', '-'],
+    out = to > at ? ['-c:a', 'pcm_s16le', '-f', 'wav', '-'] : ['-c:a', 'libmp3lame', '-b:a', '192k', '-f', 'mp3', '-'],
     p = spawn('ffmpeg', ['-v', 'error', '-nostdin', ...ins, ...mix, ...out], { stdio: ['ignore', 'pipe', 'inherit'] });
   p.on('error', () => r.destroy());
   r.on('close', () => p.kill('SIGKILL')); // stopped, or another one was pressed
-  r.writeHead(200, { 'content-type': 'audio/mpeg', 'cache-control': 'no-store' });
+  r.writeHead(200, { 'content-type': to > at ? 'audio/wav' : 'audio/mpeg', 'cache-control': 'no-store' });
   p.stdout.pipe(r);
 }
 // Songs split on another machine arrive packed, at a third of the size, and are unpacked the first time they are opened.
@@ -442,9 +450,21 @@ const cards = new Map(),
     }
     return { have, near: Object.fromEntries(have.filter((k) => cards.get(k)?.near).map((k) => [k, cards.get(k).near])) };
   };
+// a file of the library, read again only once it has changed
+const seen = new Map();
+const still = (f, no, take = (x) => x) => {
+  const at = fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs;
+  if (!at) return no;
+  if (seen.get(f)?.at !== at) seen.set(f, { at, is: take(read(f, no)) });
+  return seen.get(f).is;
+};
+const covers = () => still(path.join(LIB, 'covers.json'), { songs: {}, inside: {} });
+const coverOf = (c) => (c ? `/songs/_library/covers/${c.file}` : undefined);
+const inIt = (id) => still(path.join(SONGS, id, 'stems.json'), 0, (d) => d.songs?.length || 0);
 const library = () => ({
   lists: lists(),
-  ready: ready(),
+  ready: ready().map((s) => ({ ...s, mix: inIt(s.id) })),
+  covers: Object.fromEntries(Object.entries(covers().songs).map(([k, c]) => [k, coverOf(c)])),
   ...found(),
   jobs: {
     ...Object.fromEntries(lib.queue.map((k, i) => [k, { step: i ? `Waiting, ${i} ahead` : 'Next' }])),
@@ -643,7 +663,8 @@ http
       const size = fs.statSync(p).size,
         h = {
           'content-type': MIME[path.extname(p).slice(1)] || 'application/octet-stream',
-          'cache-control': 'no-store',
+          // a cover is named after what is in it, so it never changes
+          'cache-control': w.startsWith('/songs/_library/covers/') ? 'max-age=31536000, immutable' : 'no-store',
           'accept-ranges': 'bytes',
         },
         g = /bytes=(\d+)-(\d*)/.exec(q.headers.range || '');
