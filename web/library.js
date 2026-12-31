@@ -73,9 +73,11 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
       near: S.near[id],
     };
   };
+  const seen = {}, // song id -> its stems as last read, to tell when they change
+    songOf = (id) => J(`/api/songs/${id}/stems`);
   const load = async (id) => {
     const [d, p, l] = await Promise.all([
-      J(`/api/songs/${id}/stems`),
+      songOf(id),
       fetch(`/songs/${id}/peaks.bin`, { cache: 'no-store' }).then((r) => (r.ok ? r.arrayBuffer() : new ArrayBuffer(0))),
       fetch(`/songs/${id}/lyrics.json`, { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
@@ -83,14 +85,16 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
     ]);
     const all = new Uint8Array(p),
       own = (x) => ({ ...recording(x), part: x.file }),
+      was = info[id]?.songs || [],
       cut = d.stems.map((s, i) => ({ ...layer(s), part: s, dur: d.dur, peaks: all.subarray(i * d.n, (i + 1) * d.n) }));
+    seen[id] = JSON.stringify(d);
     info[id] = {
       from: d.from,
       start: d.start,
       dur: d.dur,
       mix: d.mix, // seconds of the DJ's own file, where what plays is an original
       stems: best(d.real.map(own), cut),
-      songs: d.songs.map((x) => ({ ...x, rows: x.stems.map((r) => ({ ...own(r), inner: true })) })),
+      songs: d.songs.map((x) => ({ ...x, use: was.find((y) => y.title === x.title)?.use, rows: x.stems.map((r) => ({ ...own(r), inner: true })) })),
       little: d.little,
     };
     words[id] = l?.lines?.length ? l : null;
@@ -386,8 +390,26 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
     box.replaceChildren(top, list, mk('div', 'side'));
     draw();
   };
+  // what was found for the open song since it was read shows by itself, in place
+  const fresh = async () => {
+    const id = pick;
+    if (!id || !seen[id] || JSON.stringify(await songOf(id)) === seen[id]) return;
+    await load(id);
+    if (pick !== id) return;
+    const y = side().scrollTop;
+    drawSide();
+    side().scrollTop = y;
+  };
+  // an old page takes the new code once nothing plays and nobody types, and opens on the same song
+  const renew = (was) => {
+    if (!was || was === S.code || on || S.want || S.q) return false;
+    sessionStorage.setItem('song', pick || current());
+    location.reload();
+    return true;
+  };
   const tick = async () => {
     clearTimeout(S.timer);
+    const code = S.code;
     const was = JSON.stringify([S.ready, S.jobs, S.have, S.covers]);
     await read().catch(() => {});
     if (S.want && isReady(S.want)) {
@@ -396,6 +418,8 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
       return remix(k);
     }
     if (!S.shown) return;
+    if (renew(S.first ??= code)) return;
+    await fresh().catch(() => {});
     if (JSON.stringify([S.ready, S.jobs, S.have, S.covers]) !== was) rows();
     S.timer = setTimeout(tick, S.want || Object.values(S.jobs).some((j) => !j.error) ? 2000 : 15000);
   };
@@ -411,7 +435,9 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
     box.hidden = false;
     box.classList.remove('picked');
     build();
-    if (innerWidth >= 900) choose(pick || current());
+    const back = sessionStorage.getItem('song');
+    sessionStorage.removeItem('song');
+    if (back || innerWidth >= 900) choose(back || pick || current());
     tick();
   };
   return { S, show, hide, quiet, hear, where, choose, playing: () => on, toggle: () => (S.shown ? hide() : show()) };

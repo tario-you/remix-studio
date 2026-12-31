@@ -165,14 +165,18 @@ export function madeOf(mk, s) {
   // the little bits, thinner, in lanes of their own under the songs
   const low = lanes.length * 24,
     thin = [],
+    long = [],
     bits = (s.little || []).map((x) => ({ ...x, kind: kind(x) }));
-  for (const [x, a, b] of bits.filter((x) => x.kind < 2).flatMap((x) => x.at.map(([a, b]) => [x, a, b])).sort((p, q) => p[1] - q[1])) {
+  // his beat, bass and tunes run for long, so they lie at the bottom, each in a lane of its own
+  for (const [x, a, b] of bits.flatMap((x) => x.at.map(([a, b]) => [x, a, b])).sort((p, q) => (p[0].kind > 1) - (q[0].kind > 1) || p[1] - q[1])) {
     const wide = Math.max(b, a + s.dur / 220); // a clap is short, and still has to be seen
-    let n = thin.findIndex((z) => z <= a);
-    if (n < 0) n = thin.push(0) - 1;
-    thin[n] = wide;
-    const p = mk('button', 'seg thin');
-    p.style.cssText = `left:${(a / s.dur) * 100}%;width:${((wide - a) / s.dur) * 100}%;top:${low + n * 11}px;--c:${KINDS[x.kind][1]}`;
+    const on = x.kind > 1 ? long : thin;
+    let n = on.findIndex((z) => z <= a);
+    if (n < 0) n = on.push(0) - 1;
+    on[n] = wide;
+    const p = mk('button', x.kind < 2 ? 'seg thin' : 'seg thin long');
+    p.style.cssText = `left:${(a / s.dur) * 100}%;width:${((wide - a) / s.dur) * 100}%;top:${low + (x.kind > 1 ? thin.length * 11 + n * 16 : n * 11)}px;--c:${KINDS[x.kind][1]}`;
+    if (x.kind > 1 && (b - a) / s.dur > 0.08) p.textContent = x.t;
     p.title = `${x.t}, ${clock(a)}`;
     p.dataset.bit = x.id;
     p.dataset.a = a;
@@ -181,8 +185,8 @@ export function madeOf(mk, s) {
     p.onclick = () => s.hear(Math.max(0, a - 0.4));
     strip.append(p);
   }
-  if (lanes.length) {
-    strip.style.height = `${low - 2 + (thin.length ? thin.length * 11 + 2 : 0)}px`;
+  if (lanes.length || bits.length) {
+    strip.style.height = `${low - 2 + (bits.length ? thin.length * 11 + long.length * 16 + 2 : 0)}px`;
     strip.append(mk('i', 'head'));
     w.append(strip);
   }
