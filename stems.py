@@ -491,7 +491,7 @@ def library(L, wait):
         # the same song in another mix: one folder, and a card that points to it
         for w, _, q in l:
             c = card(w) if w != where and song(q) == song(r) else {}
-            if song(c) == song(r) and "same" not in c and not c.get("missed"):
+            if song(c) == song(r) and "same" not in c:
                 os.makedirs(out, exist_ok=True)
                 p = dict(title=r["title"], artist=r.get("artist") or "", same=w, voice=c["voice"])
                 if c.get("orig") and mix:
