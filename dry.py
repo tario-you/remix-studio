@@ -28,6 +28,7 @@ with tempfile.TemporaryDirectory(prefix="dry-") as t:
         output_single_stem="noreverb",
         normalization_threshold=1.0,
         log_level=40,
+        use_autocast=torch.cuda.is_available(),
     )
     m.load_model("dereverb_mel_band_roformer_anvuew_sdr_19.1729.ckpt")
     m.separate(f"{t}/v.wav")

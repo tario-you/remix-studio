@@ -162,13 +162,13 @@ const LIB = path.join(SONGS, '_library'),
       .readdirSync(SONGS)
       .filter((s) => fs.existsSync(path.join(SONGS, s, 'song.json')))
       .map((s) => ({ id: s, title: read(path.join(SONGS, s, 'song.json'), {}).title })),
+  MISSING = path.join(LIB, 'missing.json'),
   keep = () => {
     fs.mkdirSync(LIB, { recursive: true });
     fs.writeFileSync(QUEUE, JSON.stringify(lib.queue));
   };
 // With nothing waiting, the echo comes out of the voices, song by song. The result waits in the song's dry folder until
 // the song is next opened, so nothing changes under a page that has it open.
-const DRY = ['air.pcm', 'vocals.pcm', 'peaks.bin', 'song.json'];
 function takeEcho() {
   if (lib.dry) return;
   const id = lists()
@@ -197,9 +197,31 @@ function dryNow(d) {
   // what was slowed from the old voice is made again
   for (const f of fs.readdirSync(d))
     if (/^[\d.]+_-?[\d.]+_-?[\d.]+$/.test(f)) fs.rmSync(path.join(d, f), { recursive: true, force: true });
-  for (const f of DRY) if (fs.existsSync(path.join(w, f))) fs.renameSync(path.join(w, f), path.join(d, f));
+  if (fs.existsSync(path.join(w, 'vocals.flac'))) fs.rmSync(path.join(d, 'vocals.pcm'), { force: true });
+  for (const f of fs.readdirSync(w)) fs.renameSync(path.join(w, f), path.join(d, f));
   fs.rmSync(w, { recursive: true, force: true });
 }
+// Songs split on another machine arrive packed, at a third of the size, and are unpacked the first time they are opened.
+const opening = new Map();
+const unpack = (d) => {
+  if (!opening.has(d))
+    opening.set(
+      d,
+      Promise.all(
+        fs
+          .readdirSync(d)
+          .filter((f) => f.endsWith('.flac'))
+          .map(async (f) => {
+            const a = path.join(d, f),
+              b = path.join(d, `${path.parse(f).name}.pcm`);
+            await run('ffmpeg', ['-v', 'error', '-y', '-i', a, '-f', 's16le', '-ar', '44100', '-ac', '2', `${b}.part`]);
+            fs.renameSync(`${b}.part`, b);
+            fs.rmSync(a);
+          }),
+      ).finally(() => opening.delete(d)),
+    );
+  return opening.get(d);
+};
 async function nextSong() {
   if (lib.now) return;
   if (!lib.queue.length) return takeEcho();
@@ -217,7 +239,17 @@ async function nextSong() {
     const card = path.join(src, `${key}.json`);
     let got = read(card, null);
     if (!got || !fs.existsSync(path.join(src, got.file))) {
-      const a = ['--title', x.title, '--artist', x.artist || '', '--sec', `${x.sec || 0}`, '--out', path.join(src, key)];
+      const a = [
+        '--title',
+        x.title,
+        '--artist',
+        x.artist || '',
+        '--sec',
+        `${x.sec || 0}`,
+        '--out',
+        path.join(src, key),
+        ...(x.url ? ['--url', x.url] : []),
+      ];
       let o = '';
       await run('uv', ['run', '-q', path.join(ROOT, 'find.py'), ...a], (s) => {
         o += s;
@@ -267,9 +299,15 @@ function askSong(key) {
 const library = () => ({
   lists: lists(),
   ready: ready(),
+  have: fs.existsSync(path.join(LIB, 'src'))
+    ? fs
+        .readdirSync(path.join(LIB, 'src'))
+        .filter((f) => f.endsWith('.json'))
+        .map((f) => f.slice(0, -5))
+    : [],
   jobs: {
     ...Object.fromEntries(lib.queue.map((k, i) => [k, { step: i ? `Waiting, ${i} ahead` : 'Next' }])),
-    ...Object.fromEntries(Object.entries(lib.bad).map(([k, error]) => [k, { error }])),
+    ...Object.fromEntries(Object.entries({ ...read(MISSING, {}), ...lib.bad }).map(([k, error]) => [k, { error }])),
     ...(lib.now ? { [lib.now.key]: lib.now } : {}),
   },
 });
@@ -444,7 +482,11 @@ http
       const w = decodeURIComponent(u.pathname),
         base = w.startsWith('/songs/') ? SONGS : WEB,
         p = path.normalize(path.join(base, w === '/' ? 'index.html' : w.replace(/^\/songs\//, '/')));
-      if (base === SONGS && /^\/songs\/\w+\/song\.json$/.test(w)) dryNow(path.dirname(p)); // a song is being opened
+      if (base === SONGS && /^\/songs\/\w+\/song\.json$/.test(w)) {
+        // a song is being opened
+        dryNow(path.dirname(p));
+        await unpack(path.dirname(p));
+      }
       if (!p.startsWith(base + path.sep) || !fs.existsSync(p) || !fs.statSync(p).isFile()) {
         r.writeHead(404);
         return r.end();

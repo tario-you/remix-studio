@@ -14,6 +14,7 @@ ap = argparse.ArgumentParser()
 for k in ("title", "artist", "out"):
     ap.add_argument(f"--{k}", required=True)
 ap.add_argument("--sec", type=float, default=0)
+ap.add_argument("--url", default="")  # a copy already known to be right
 a = ap.parse_args()
 # other people's versions; skipped unless the title asked for names one
 OTHER = (
@@ -84,7 +85,11 @@ def netease(q):
 
 
 both = [f"{a.title} {a.artist}", f"{a.artist} {re.sub(r"^(the|a|an) ", "", a.title, flags=re.I)} 无损"]
+if a.url:
+    got.append((99, a.url, dict(title=a.title, channel=a.artist)))
 for name, where, ask in (("Bilibili", bilibili, both[:1]), ("Bilibili", bilibili, both[1:]), ("SoundCloud", soundcloud, both[:1]), ("NetEase", netease, both[:1]), ("YouTube", youtube, both[:1])):
+    if a.url:
+        break
     print(f"Looking on {name}", file=sys.stderr, flush=True)
     try:
         for i, e in enumerate(x for q in ask for x in where(q)):

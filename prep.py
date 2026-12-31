@@ -50,7 +50,7 @@ def split():
     from demucs.pretrained import get_model
     from demucs.apply import apply_model
 
-    dev = "mps" if torch.backends.mps.is_available() else "cpu"
+    dev = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
     mix = sf.read(wav, dtype="float32", always_2d=True)[0].T
     x = torch.tensor(mix)
     r = x.mean(0)
@@ -78,7 +78,7 @@ def beat():
     torch.set_num_threads(2)
     from beat_this.inference import File2Beats
 
-    b, d = File2Beats(checkpoint_path="final0", device="mps" if torch.backends.mps.is_available() else "cpu", dbn=False)(wav)
+    b, d = File2Beats(checkpoint_path="final0", device="cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu", dbn=False)(wav)
     json.dump(dict(beats=[float(v) for v in b], down=[float(v) for v in d]), open(f"{out}/beats.json", "w"))
 
 
