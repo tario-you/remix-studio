@@ -4,7 +4,7 @@
 # ///
 """a DJ mix, remix, sped-up or renamed clip -> the original song it was made from.
 origin.py --title T --artist A [--file AUDIO] [--voice SPLIT_VOICE] [--sec N]
-The last line printed is JSON: {"title","artist","sec","line","how":[...],"sure":0-1,"ways":0-4} or {"error"}.
+The last line printed is JSON: {"title","artist","sec","line","how":[...],"sure":0-1,"ways":0-5} or {"error"}.
 origin.py --library SONGS_DIR [--only KEY ...]  names a whole library into SONGS_DIR/_library/origin.json, a song at a time.
 
 Two ways that do not lean on each other prove a name: the sound (Kugou, NetEase and Shazam name the same song over
@@ -89,7 +89,8 @@ def grams(t, n=4):
 def share(heard, sheet):
     """How much of what is heard is in the sheet: 0 to 1."""
     h, s = grams(tokens(heard)), grams(tokens(sheet))
-    return len(h & s) / len(h) if h and s else 0.0
+    # a line or two is a notice or a sample, not a lyric: "instrumental, please enjoy" is on thousands of pages
+    return len(h & s) / len(h) if len(h) >= 12 and len(s) >= 20 else 0.0
 
 
 def named_after(title, sheet):
@@ -201,7 +202,7 @@ def lrclib(q):
 def words_of(t):
     """The sung lines of a lyric sheet: no times, no credits, no notices."""
     l = [re.sub(r"\[[^\]]*\]", "", l).strip() for l in html.unescape(t).split("\n")]
-    return "\n".join(x for x in l if x and not re.search(r"^.{0,14}[:：]|未经|著作权|许可|QQ音乐|酷狗|纯音乐，请|没有填词|^[^\n]{1,60} - [^\n]{1,60}$", x))
+    return "\n".join(x for x in l if x and not re.search(r"^.{0,14}[:：]|未经|著作权|许可|QQ音乐|酷狗|纯音乐|没有填词|无歌词|正版授权|版权|^【.*】$|^[^\n]{1,60} - [^\n]{1,60}$", x))
 
 
 def writers(t):
@@ -426,7 +427,9 @@ def tally(got, named, of, back=""):
             g["n"] += 1
 
 
-HEARD = 0.2  # another song's lyric holds under 0.05 of what is heard, by chance
+# 12 voices against 705 lyrics of other songs: 0.065 at most by chance, 0.20 at least on their own song. A voice with few
+# words matches a wrong song now and then (0.26 once), so it has to match far more.
+enough = lambda text: 0.12 if len(grams(tokens(text))) >= 40 else 0.35
 model, speech = None, ThreadPoolExecutor(1)  # the model stays on the thread it was loaded on
 
 
@@ -491,7 +494,7 @@ def find(heard, marks, title, artist, sec):
     add = lambda l: [got.setdefault((c["at"], c["id"]), c) for c in l]
     for j in jobs:
         add(j.result())
-    if not got:
+    if not got or not any(core(c["title"]) for c in got.values()):
         return None, 0, []
     # which song: the words decide; one or two lyrics are read for each name that came up
     byname = {}
@@ -511,6 +514,8 @@ def find(heard, marks, title, artist, sec):
             if max((c["share"] for c in look), default=0) >= 0.3:
                 break
     if text:
+        if not look:
+            return None, 0, []
         top = max(look, key=lambda c: (c["share"] + 0.02 * trust(c)))
         most = top["share"]
     else:
@@ -531,7 +536,7 @@ def find(heard, marks, title, artist, sec):
         add(netease(f"{top['of']['title']} {top['of']['artist']}"))
     own = sheet(top)
     kin = [c for c in got.values() if core(c["title"]) == core(top["title"]) or (c.get("share", 0) > 0.7 * most > 0.1)]
-    kin = sorted(kin, key=lambda c: -trust(c))[:8]
+    kin = [top] + [c for c in sorted(kin, key=lambda c: -trust(c)) if c is not top][:7]
     list(many.map(sheet, kin))
     for c in kin:
         c["share"] = share(text, c["lyric"]) if text else 0
@@ -562,18 +567,22 @@ def find(heard, marks, title, artist, sec):
 
 
 def origin(title, artist, sec=0, file="", voice="", key=""):
-    marks, heard, edited = [], [], bool(re.search(EDITED, low(title + " " + artist)))
+    """The sound and the clip's own pages first. Only a song these two do not settle has its words written down."""
+    marks, heard = [], []
     own, by = qq(title, artist)
-    if len(tokens(own)) < 12:
+    if len(grams(tokens(own))) < 12:
         own = ""
     if file:
-        marks = (kept(f"heard:{key}", lambda: None) if key and db else None) or listen(file, key)
-        # a song the catalogs mark as an original, heard under that very name and singer, needs no words written down
-        mine = lambda x: core(x["title"]) == core(title) and same_who(x["artist"], artist)
-        q = f"{(names_in(title) or [title])[0]} {artist.split(chr(10))[0]}"
-        known = not edited and any(m["n"] >= 4 and mine(m) for m in marks) and any(c["first"] and mine(c) for c in kugou(q) + netease(q))
-        if not known:
-            heard = (kept(f"sung:{key}", lambda: None) if key and db else None) or transcribe(voice or file, key, 3 if own else 6)
+        marks = listen(file, key)
+        heard = (kept(f"sung:{key}", lambda: None) if key else None) or []
+    out = judge(title, artist, sec, marks, heard, own, by)
+    if file and not heard and (out["ways"] < 2 or not any(h.startswith("sound") for h in out["how"])) and not out.get("same"):
+        out = judge(title, artist, sec, marks, transcribe(voice or file, key, 3 if own else 6), own, by)
+    return out
+
+
+def judge(title, artist, sec, marks, heard, own, by):
+    edited = bool(re.search(EDITED, low(title + " " + artist)))
     heard = [h for h in heard if len(tokens(h)) >= 5]
     best, much, kin = find(own.split("\n") if own else heard, marks, title, artist, sec)
     if own and heard and (not best or much < 0.3 or share("\n".join(heard), sheet(best)) < 0.05):  # its page says something else than is sung
@@ -613,12 +622,14 @@ def origin(title, artist, sec=0, file="", voice="", key=""):
     text = "\n".join(heard)
     much = share(text, lyric)
     line = sung(text, lyric) if text else ""
-    if much >= HEARD and line:
+    if much >= enough(text) and line:
         ways += 1
         how.append(f"words: {much:.0%} of what is sung is in its lyric")
     elif text:
         how.append(f"words: only {much:.0%} of what is sung is in its lyric")
     page, both = share(own, lyric), sorted(set(by) & (set(best.get("by") or []) | {w for w in who(best["artist"])}))
+    if same_who(best["artist"], artist) and not (named or lined):  # another track of the same uploader, with the same notice under it
+        page, both = 0, []
     if page >= 0.35 or (both and core(best["title"]) in {core(n) for n in names_in(title)}):
         ways += 1
         line = line or sung(own, lyric)
@@ -635,20 +646,29 @@ def origin(title, artist, sec=0, file="", voice="", key=""):
     if named:
         how.append("name: the clip's own name without the edit's words")
     if lined:
-        how.append("name: the clip is named after a line of its lyric")
+        # 你偷走我习惯的世界怎么还 is in 左转灯 and nowhere else; 你的眼眸才是真迹 is in four songs, and proves none
+        n = next(n for n in [title] + names_in(title) if named_after(n, lyric))
+        with_it = [c for q in [n] + names_in(n)[:1] for c in netease(q, True) if named_after(n, c["lyric"])]
+        its = [c for c in with_it if max(share(c["lyric"], lyric), share(lyric, c["lyric"])) >= 0.35]
+        if len(set(tokens(n))) >= 7 and len(its) >= 3 and len(its) >= 0.9 * len(with_it):
+            ways += 1
+            how.append(f"title: the clip is named after a line only this song has ({len(its)} of {len(with_it)} lyrics with it)")
+        else:
+            how.append("name: the clip is named after a line of its lyric")
+        line = line or sung(n, lyric)
     first = sorted({c["at"] for c in kin if c["first"] and same_who(c["artist"], best["artist"])})
     if any(c["of"] and same_who(c["of"]["artist"], best["artist"]) for c in kin):
         first.append("a cover's credit")
     how.append(("first recording: " + " and ".join(first) + " say so") if first else "first recording: no catalog says whose it is")
     out = dict(title=re.sub(r"\s+", " ", best["title"]).strip(), artist=best["artist"].replace("、", "/"), sec=best["sec"], line=line, how=how, ways=ways)
-    out["sure"] = round((0.3, 0.8, 0.95, 0.98, 0.99)[ways] * (1 if first else 0.8), 2)
+    out["sure"] = round((0.3, 0.8, 0.95, 0.98, 0.99)[min(ways, 4)] * (1 if first else 0.8), 2)
     if same_who(best["artist"], artist) and not edited and core(best["title"]) == core(title):
         out["same"] = True
     if page >= 0.35 and much < 0.03 and len(tokens(text)) > 40 and not good:
         out["audio"] = "the audio here is another song"
     out["ids"] = {c["at"]: c["id"] for c in reversed(kin) if same_who(c["artist"], best["artist"]) and abs(c["sec"] - best["sec"]) <= 3 and c["at"] != "lrclib"}
     if not ways:  # a name alone proves nothing: it is only a place to look
-        own_name = core(best["title"]) == core(title) and len(tokens(core(title))) >= 3
+        own_name = core(best["title"]) == core(title) and (len(tokens(core(title))) >= 3 or len(core(title)) >= 9)
         maybe = {k: out[k] for k in ("title", "artist", "sec")} if lined or own_name else None
         return dict(error="Not proven", **({"maybe": maybe, "sure": 0.5 if lined else 0.3} if maybe else {"sure": 0}), ways=0, how=how, heard=" ".join(heard)[:200])
     # a mix of two songs: what is left over is looked for once more
@@ -711,7 +731,7 @@ def library(root):
             (ex if paths(s["key"])[0] else ex2).submit(one, s)
     now = json.load(open(out))
     n = Counter(r["ways"] for r in now.values())
-    print(json.dumps({"songs": len(now), "two ways or more": n[2] + n[3] + n[4], "one": n[1], "none": n[0], "file": out}))
+    print(json.dumps({"songs": len(now), "two ways or more": sum(n[k] for k in n if k > 1), "one": n[1], "none": n[0], "file": out}))
 
 
 if a.library:
