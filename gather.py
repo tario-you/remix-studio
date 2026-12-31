@@ -94,7 +94,8 @@ class Song:
         # one thread a site, so that no site is asked two things at once
         asks = dict(
             NetEase=(s.netease, [bare, f"{T} 伴奏 {A}", f"{T} 伴奏"]),
-            YouTube=(f["youtube"], [bare, band_, sung, f"{A} {T} stems isolated drums bass"]),
+            # "Topic" brings what the labels put there themselves, instrumentals too
+            YouTube=(f["youtube"], [f"{bare} Topic", f"{A} {T} (Instrumental) Topic" if west else f"{A} {T} (伴奏) Topic", band_, bare, sung, f"{A} {T} stems isolated drums bass"]),
             Bilibili=(f["bilibili"], [f"{bare} 无损", f"{A} {T} 原版伴奏", f"{A} {T} 干声 分轨" if not west else sung]),
             SoundCloud=(f["soundcloud"], [bare, f"{A} {T} acapella" if west else band_]),
             Kugou=(s.kugou, [bare, f"{T} {A} 伴奏"]),
