@@ -341,6 +341,8 @@ def place(d, out):
     it: a better find comes beside it, under a name of its own."""
     os.makedirs(out, exist_ok=True)
     card, old, name = read(f"{d}/card.json"), read(f"{out}/card.json"), {}
+    if song(old) != song(card):  # the mix was taken for another song before
+        old = {}
     good = lambda c: (("split", "subtract", "acapella").index(c.get("voice", "split")), len([t for t in c.get("stems", []) if t["kind"] != "orig-as-first-listed"]), "rough" in c, bool(c.get("orig")))
     card = {k: old[k] for k in ("mix_match", "same_recording", "mixes") if k in old} | card
     card["seen"] += [t for t in old.get("seen", []) if "is resting" not in (t.get("why") or "") and t["url"] not in {x.get("url") for x in card["seen"] + card["stems"] + [card["orig"] or {}]}]

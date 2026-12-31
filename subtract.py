@@ -15,7 +15,7 @@ from scipy import fft, ndimage, signal
 
 SR = 44100
 FLOOR = -15  # dB: a leftover louder than this is not a stem
-SPLIT = 0.45  # phase() above this: a splitter made it. Real ones read about 0.2, splitters 0.7 and more
+SPLIT = 0.18  # phase() above this: a splitter made it. Real ones read about 0.1, splitters 0.25 to 0.85
 PAD = 4096
 BASE = SR / 4096  # Hz from one pitch to the next
 BEAT = SR / 1024  # moments in a second
@@ -138,10 +138,11 @@ def still(A, R):
 
 def phase(A, B, sung):
     """Is B, a piece of the song A, real? Where the other piece is far louder a real B moves on its own, so its waves agree with
-    the song's by little more than chance: near 0.2. A splitter cuts B out of the song, so they still agree: 0.7 and up."""
+    the song's by little more than chance. A splitter cuts B out of the song, so they still agree, even after a poor copy. Read
+    where B is 2 to 12 % of the song: that tells them apart best."""
     a, b = (X[band(215, 4950)][:, :, sung] for X in (A, B))
     ma, mb = np.abs(a), np.abs(b)
-    on = (mb > 0.06 * ma) & (mb < 0.25 * ma) & (ma > np.percentile(ma, 70)) if ma.size else np.zeros(0, bool)
+    on = (mb > 0.02 * ma) & (mb < 0.12 * ma) & (ma > np.percentile(ma, 70)) if ma.size else np.zeros(0, bool)
     return round(float(((a[on] * np.conj(b[on])).real / (ma[on] * mb[on])).mean()), 2) if on.sum() > 1000 else None
 
 
