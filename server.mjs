@@ -296,15 +296,18 @@ function askSong(key) {
   keep();
   nextSong();
 }
+// what is downloaded, and which of it is another version than the one asked for
+const cards = new Map(),
+  found = () => {
+    const d = path.join(LIB, 'src'),
+      have = (fs.existsSync(d) ? fs.readdirSync(d) : []).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));
+    for (const k of have) if (!cards.has(k)) cards.set(k, read(path.join(d, `${k}.json`), {}).near);
+    return { have, near: Object.fromEntries(have.filter((k) => cards.get(k)).map((k) => [k, cards.get(k)])) };
+  };
 const library = () => ({
   lists: lists(),
   ready: ready(),
-  have: fs.existsSync(path.join(LIB, 'src'))
-    ? fs
-        .readdirSync(path.join(LIB, 'src'))
-        .filter((f) => f.endsWith('.json'))
-        .map((f) => f.slice(0, -5))
-    : [],
+  ...found(),
   jobs: {
     ...Object.fromEntries(lib.queue.map((k, i) => [k, { step: i ? `Waiting, ${i} ahead` : 'Next' }])),
     ...Object.fromEntries(Object.entries({ ...read(MISSING, {}), ...lib.bad }).map(([k, error]) => [k, { error }])),

@@ -1,6 +1,6 @@
 // The song library: what is hot, what he likes, and what is ready to remix. One row a song, one button on it.
 export function songLibrary({ mk, J, open, current, file, box }) {
-  const S = { lists: [], ready: [], jobs: {}, have: [], tab: null, q: '', shown: false, timer: 0, want: null };
+  const S = { lists: [], ready: [], jobs: {}, have: [], near: {}, tab: null, q: '', shown: false, timer: 0, want: null };
   const read = async () => {
     Object.assign(S, await J('/api/library'));
     S.tab ??= S.lists[0]?.id || 'ready';
@@ -20,7 +20,14 @@ export function songLibrary({ mk, J, open, current, file, box }) {
       t = mk('div', 't'),
       j = S.jobs[x.key],
       ready = S.ready.some((s) => s.id === id);
-    t.append(mk('b', '', x.title), mk('p', '', [x.artist, x.plays && `${x.plays} views`].filter(Boolean).join(' · ')));
+    t.append(
+      mk('b', '', x.title),
+      mk(
+        'p',
+        '',
+        [x.artist, x.plays && `${x.plays} views`, S.near[x.key] && `This is ${S.near[x.key]}`].filter(Boolean).join(' · '),
+      ),
+    );
     if (x.rank) r.append(mk('span', 'rank', x.rank));
     r.append(t);
     const have = ready || S.have.includes(x.key),

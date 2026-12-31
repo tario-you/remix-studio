@@ -14,6 +14,7 @@ ap = argparse.ArgumentParser()
 for k in ("title", "artist", "out"):
     ap.add_argument(f"--{k}", required=True)
 ap.add_argument("--sec", type=float, default=0)
+ap.add_argument("--near", action="store_true")  # take another version when this one is nowhere
 ap.add_argument("--url", default="")  # a copy already known to be right
 a = ap.parse_args()
 # other people's versions; skipped unless the title asked for names one
@@ -101,20 +102,50 @@ for name, where, ask in (("Bilibili", bilibili, both[:1]), ("Bilibili", bilibili
     if got and got[0][0] >= 7:
         break
 shut = False
-for s, url, e in got[:20]:
-    if s < 6.5:
-        break
-    if shut and "youtu" in url:
-        continue
-    print(f"Downloading ({s:.1f}) {e.get('title')}", file=sys.stderr, flush=True)
-    try:
-        with YoutubeDL({**quiet, "extract_flat": False, "ignoreerrors": False, "noplaylist": True, "format": "bestaudio/best", "outtmpl": a.out + ".%(ext)s", "overwrites": True}) as y:
-            r = y.extract_info(url, download=True)
-            print(json.dumps(dict(file=y.prepare_filename(r), url=r.get("webpage_url") or url, name=e.get("title"), by=e.get("channel") or e.get("uploader") or r.get("uploader"), sec=r.get("duration") or e.get("duration"), sure=round(s, 1)), ensure_ascii=False))
-            sys.exit(0)
-    except Exception as x:
-        why = str(x)
-        shut = shut or "not a bot" in why  # it wants a person: leave it be, and look at the others
+
+
+def fetch(got, least, near=""):
+    global shut, why
+    for s, url, e in got[:20]:
+        if s < least:
+            break
+        if shut and "youtu" in url:
+            continue
+        print(f"Downloading ({s:.1f}) {e.get('title')}", file=sys.stderr, flush=True)
+        try:
+            with YoutubeDL({**quiet, "extract_flat": False, "ignoreerrors": False, "noplaylist": True, "format": "bestaudio/best", "outtmpl": a.out + ".%(ext)s", "overwrites": True}) as y:
+                r = y.extract_info(url, download=True)
+                if not r:
+                    continue
+                print(json.dumps(dict(file=y.prepare_filename(r), url=r.get("webpage_url") or url, name=e.get("title"), by=e.get("channel") or e.get("uploader") or r.get("uploader"), sec=r.get("duration") or e.get("duration"), sure=round(s, 1), **({"near": near} if near else {})), ensure_ascii=False))
+                sys.exit(0)
+        except Exception as x:
+            why = str(x)
+            shut = shut or "not a bot" in why  # it wants a person: leave it be, and look at the others
+
+
+fetch(got, 6.5)
+# A DJ's edit that no open site has: another DJ version of the same song, and if there is none, the song itself
+EDIT = r"dj|remix|mix|慢摇|摇|氛围|旋律|降调|降速|加速|动感|混搭|纯享|语录|女声|男声|温柔|0\.\d|1\.\d|x\b|版"
+if a.near and (re.search(EDIT, low(a.title)) or "dj" in low(a.artist)):
+    song = re.sub(r"[(（\[【|].*", "", a.title).strip() or a.title
+    song = re.sub(r"(?i)\s*(dj|remix|版)+\s*$", "", song).strip()
+    key = flat(song)
+    bad = r"伴奏|纯音乐|教学|教程|翻唱|翻自|cover|钢琴|吉他|合集|串烧|循环|一小时|1 hour|reaction|练习室|舞蹈|铃声|片段|ktv|卡拉|合唱|现场|(?<![a-z])live(?![a-z])"
+    for near, ask in (("another DJ version", f"{song} DJ版"), ("the original song", f"{song} 原唱 无损")):
+        l = []
+        for where in (bilibili, soundcloud, netease):
+            try:
+                for i, e in enumerate(where(ask)):
+                    t, n = low((e or {}).get("title")), (e or {}).get("duration") or 0
+                    if len(key) < 2 or key not in flat(t) or not 60 <= n <= 420 or re.search(bad, t):
+                        continue
+                    dj = bool(re.search(r"dj|remix|慢摇|氛围|旋律|降调|0\.\d+x|1\.\d+x|倍速", t))
+                    if dj == near.startswith("another"):
+                        l.append((10 - i * 0.3 + min(3, len(str(int(e.get("view_count") or 0))) / 2) + (1 if f"《{song}" in t else 0), e["url"], e))
+            except Exception as x:
+                why = str(x)
+        fetch(sorted(l, key=lambda g: -g[0]), 0, near)
 print(json.dumps(dict(error="No original recording of this song was found" if not why else "The song was found but could not be downloaded"), ensure_ascii=False))
 print(why[:300], file=sys.stderr)
 sys.exit(1)
