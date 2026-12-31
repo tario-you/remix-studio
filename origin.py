@@ -16,7 +16,9 @@ writer   the page credits who wrote that song; name: the page has the song's wor
 people   someone under the clip's page says which song it is; credit: NetEase names the song it was made from
 videos   YouTube titles with the clip's line in them name the song; title: that line is in no other song;
 catalog  a catalog marks this very recording an original
-"own_version": true marks a whole song in another singer's voice, no DJ's cut (恋人 by 李荣浩): keep that voice.
+"own_version": true marks a whole song in another singer's voice, no DJ's cut (恋人 by 李荣浩), or
+one version of a song that four or more singers are each marked first for (Jingle Bells): keep that voice.
+"stand_in" is the length of the file listened to when it is not his clip but another version found by the clip's title.
 "file_is" is set when the audio we hold is some other song than the clip it stands for. The clip's own name alone only says
 where to look. Which recording came first is what the catalogs say of it: Kugou and NetEase mark originals."""
 
@@ -256,12 +258,18 @@ class Unsure(Exception):
     """An answer to use now and not to keep: some of what it asked went unanswered."""
 
 
+swapped = set()  # songs whose files were fetched by the name found here: to hear that name in them proves nothing
+
+
 def kept(key, make):
     if db and not key.endswith(":"):
         with dbl:
             r = db.execute("select v from kept where k=?", (key,)).fetchone()
         if r:
             return json.loads(r[0])
+    kind, of = (key.split(":") + [""])[:2]
+    if of in swapped and kind in ("heard", "sung", "apart", "same"):
+        return [None, ""] if kind == "same" else []
     try:
         v = make()
     except Unsure as e:
@@ -1276,6 +1284,8 @@ def judge(title, artist, sec, marks, heard, own, by, shop="QQ Music", people=(),
             others.setdefault(flat(c["artist"]), {k: c[k] for k in ("title", "artist", "sec")})
     if others:
         out["others"] = list(others.values())[:3]
+    if alike and not one and len(others) >= 3 and "sound" not in proof:
+        out["own_version"], out["first_known"] = True, False  # Jingle Bells: four singers are each marked first, so it is nobody's
     # a rapper's own track no catalog marks: its page credits its own singer, and no other song has its words
     if not proof and not edited and not told and set(by) & set(who(artist)) and len(grams(tokens(own))) >= 40 and share(own, lyric) < 0.2:
         how.append(f"its {shop} page: written by its own singer, and no other song has its words")
@@ -1288,6 +1298,13 @@ def judge(title, artist, sec, marks, heard, own, by, shop="QQ Music", people=(),
 
 
 # ---------------------------------------------------------------- run
+def length(path):
+    import av
+
+    with av.open(path) as c:
+        return (c.duration or 0) / 1e6
+
+
 def library(root):
     global db
     lib = os.path.join(root, "_library")
@@ -1310,6 +1327,10 @@ def library(root):
     for l in json.load(open(os.path.join(lib, "lists.json"))):
         for s in l["songs"]:
             songs.setdefault(s["key"], s)
+    for k in songs:
+        card = f"{lib}/src/{k}.json"
+        if os.path.exists(card) and " by " in (json.load(open(card)).get("near") or ""):
+            swapped.add(k)
     out = os.path.join(lib, "origin.json")
     done = json.load(open(out)) if os.path.exists(out) else {}
     wl = threading.Lock()
@@ -1332,8 +1353,12 @@ def library(root):
         except Exception as e:
             note(s["key"], "failed:", type(e).__name__, e)
             return
-        if not f:
+        if not f or (s["key"] in swapped and not kept(f"heard:{s['key']}", list)):
             r["how"] = ["no audio: by its name only"] + r.get("how", [])
+        elif f == v:
+            pass  # only the layers are left, so its own length is not known
+        elif s.get("sec") and abs((n := length(f)) - float(s["sec"])) > 6:
+            r["stand_in"] = round(n)  # not his clip but a file found by its title: what is heard in it says less
         with wl, open(out + ".lock", "w") as held:  # two runs may write side by side
             fcntl.flock(held, fcntl.LOCK_EX)
             now = json.load(open(out)) if os.path.exists(out) else {}
