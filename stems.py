@@ -60,7 +60,8 @@ class Song:
     def __init__(s, title, artist, sec, src):
         # find.py's own searches and its idea of other people's versions, for this song
         with lock:
-            code = open(os.path.join(HERE, "find.py")).read().split("\nboth = [")[0]
+            code, mark, _ = open(os.path.join(HERE, "find.py")).read().partition("\nboth = [")
+            assert mark, "find.py has changed: its searches end elsewhere now"
             old, sys.argv = sys.argv, ["find.py", "--title", title, "--artist", artist, "--sec", str(sec or 0), "--out", os.path.join(src, "_")]
             s.find = {"__file__": os.path.join(HERE, "find.py"), "__name__": "find"}
             try:
