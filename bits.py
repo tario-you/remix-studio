@@ -2,7 +2,7 @@
 # requires-python = ">=3.10"
 # dependencies = ["numpy"]
 # ///
-"""bits.py [KEY ...] [--tmp=DIR]  -> which exact pieces of each original a DJ took, for every song inside the mix KEY.
+"""bits.py [KEY ...] [--song=TITLE] [--tmp=DIR]  -> which exact pieces of each original a DJ took, for every song inside the mix KEY.
 Lays the mix's voice over the original's at every speed and pitch, and follows the mix moment by moment at the likeliest ones:
 which second of the original is heard now, with a price on every jump, so a loop comes out as the same piece again and again. The
 speed whose path holds best wins. What is found waits in DIR; the same with --put puts it in songs/_library/orig/KEY/songs.json
@@ -304,7 +304,7 @@ def mixfiles(k, T):
     return v, m
 
 
-def main(k, T):
+def main(k, T, only=None):
     st = read(f"{S}{k}/stems.json", {})
     own = (st.get("from") or "").startswith("Split from the DJ mix")
     if not own and not os.path.exists(f"{T}/{k}-music.flac"):
@@ -313,6 +313,8 @@ def main(k, T):
     also = read(f"{T}/also.json", {})  # speeds and pitches (in half semitones) somebody else measured, tried too: {"KEY|title": [[1.27, 2]]}
     got = {}
     for x in st["songs"]:
+        if only and x["title"] != only:
+            continue
         F = {("voice" if s["voice"] else "music"): f"{S}{k}/{s['file']}" for s in reversed(x["stems"]) if s["voice"] or s["name"] in ("Music", "Instrumental")}
         best = []
         for part, src in (("voice", v), ("music", m)):
@@ -335,5 +337,6 @@ if __name__ == "__main__":
     A = [a for a in sys.argv[1:] if a[0] != "-"]
     T = next((a[6:] for a in sys.argv if a.startswith("--tmp=")), "/tmp/bits")
     os.makedirs(T, exist_ok=True)
+    only = next((a[7:] for a in sys.argv if a.startswith("--song=")), None)
     for k in A or sorted(d for d in os.listdir(O) if os.path.exists(f"{O}{d}/songs.json")):
-        (put if "--put" in sys.argv else main)(k, T)
+        put(k, T) if "--put" in sys.argv else main(k, T, only)
