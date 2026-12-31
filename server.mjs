@@ -170,7 +170,7 @@ const LIB = path.join(SONGS, '_library'),
 // With nothing waiting, the echo comes out of the voices, song by song. The result waits in the song's dry folder until
 // the song is next opened, so nothing changes under a page that has it open.
 function takeEcho() {
-  if (lib.dry) return;
+  if (lib.dry || fs.existsSync(path.join(LIB, 'away'))) return; // away: another machine is on it
   const id = lists()
     .flatMap((l) => l.songs.map((x) => x.key))
     .find((k) => {
