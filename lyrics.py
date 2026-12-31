@@ -9,8 +9,9 @@ filled: what a speech model heard in each voice, character by character. A speec
 only used to find the published lyric and the times. The sheet is picked by what is sung, not by the song's name, so a medley
 gets the sheets of all its songs. A DJ repeats, cuts and slows lines: each line of a sheet is looked for everywhere in the song.
 What no sheet has stays as it was heard, and is marked (h).
---ask looks for the sheets that are still missing on NetEase and lrclib, by the words that were heard."""
-import bisect, collections, html, json, os, re, sqlite3, sys, time, urllib.parse, urllib.request
+--ask then looks for the sheets that are still missing on NetEase and lrclib, by the song's name and by the words heard, and
+does it again; --find only looks. --jobs=N shares the work among N processors."""
+import bisect, collections, html, json, multiprocessing, os, re, sqlite3, sys, time, urllib.parse, urllib.request
 import numpy as np, zhconv
 from pypinyin import lazy_pinyin
 
@@ -164,6 +165,46 @@ def between(hits, lines, at, free):
     return out
 
 
+def in_step(hits, sheet_, at):
+    """Where a sheet has times and the song runs through it once, without cuts: (speed, start), so that second = speed * the
+    sheet's second + start. None for a mix that jumps about."""
+    when = collections.defaultdict(list)
+    for s, t in sheet_:
+        if s is not None:
+            when[t].append(s)
+    P = [(at[a, 0], when[t]) for _, a, _, t in hits if t in when]
+    if len(P) < 8:
+        return None
+    best = 0, 1, 0
+    for i in range(len(P)):
+        for j in range(i + 4, len(P), 3):
+            for x in P[i][1]:
+                for y in P[j][1]:
+                    v = (P[j][0] - P[i][0]) / (y - x) if y - x > 15 else 0
+                    if 0.6 < v < 1.7:
+                        m = P[i][0] - v * x
+                        n = sum(min(abs(a - v * s - m) for s in l) < 0.8 for a, l in P)
+                        if n > best[0]:
+                            best = n, v, m
+    return best[1:] if best[0] >= max(8, 0.75 * len(P)) else None
+
+
+def fill(lines, sheet_, step, at, free, end):
+    """The lines of a timed sheet that were not made out by ear, put where the sheet says they are sung."""
+    v, m = step
+    L = [(v * s + m, t) for s, t in sheet_ if s is not None]
+    out = []
+    for (a, t), (z, _) in zip(L, L[1:] + [(1e9, "")]):
+        n = len(words(t))
+        b = min(z - 0.05, a + v * max(1.6, 0.42 * n))
+        if n < 2 or a < 0 or b > end or b - a < 0.5 or any(min(b, y) - max(a, x) > 0.4 * min(b - a, y - x) or t == u and abs(a - x) < 3 for x, y, u, _ in lines + out):
+            continue
+        mine = (at[:, 0] >= a - 0.6) & (at[:, 1] <= z + 0.3) & free
+        free[mine] = False
+        out.append((round(float(at[mine, 0].min() if mine.any() else a), 2), round(float(max(b, at[mine, 1].max()) if mine.any() else b), 2), t, 0))
+    return out
+
+
 def as_heard(w, at, part, runs):
     """What no sheet has, cut into lines where the singer breathes."""
     out = []
@@ -195,6 +236,7 @@ def song(key, heard, sheets, index):
         return dict(lines=[], sheets=[], sung=0, known=0)
     at, part, plain = np.array([x[:2] for x in w], float), [x[3] for x in w], [x[4] for x in w]
     c, free, out, used = coded(plain), np.ones(len(w), bool), [], []
+    end = max(p["b"] for p in heard)
     for _ in range(6):  # a medley has a sheet for each of its songs
         n = collections.Counter()
         for i, g in enumerate(trios(plain)):
@@ -212,14 +254,17 @@ def song(key, heard, sheets, index):
         hits = hits + between(hits, [t for _, t in sheets[i]["lines"]], at, free)
         for b, a, _, t in hits:
             free[a:b] = False
-            out.append((a, b, t, 0))
+            out.append((float(at[a, 0]), float(at[b - 1, 1]), t, 0))
+        step = in_step(hits, sheets[i]["lines"], at)
+        if step:
+            out += fill(out, sheets[i]["lines"], step, at, free, end + 3)
     known = int((~free).sum())
     edge = np.flatnonzero(np.diff(np.concatenate([[0], free.astype(int), [0]])))
-    out += [(a, b, t, 1) for a, b, t in as_heard([x[2] for x in w], at, part, list(zip(edge[::2], edge[1::2])))]
+    out += [(float(at[a, 0]), float(at[b - 1, 1]), t, 1) for a, b, t in as_heard([x[2] for x in w], at, part, list(zip(edge[::2], edge[1::2])))]
     lines = []
     for a, b, t, h in sorted(out):
         s, p = simple(t), " ".join(sound(x)[0] for x in words(t))
-        lines.append({"a": round(float(at[a, 0]), 2), "b": round(float(at[b - 1, 1]), 2), "t": t, **({"s": s} if s != t else {}), "p": p, **({"h": 1} if h else {})})
+        lines.append({"a": round(a, 2), "b": round(b, 2), "t": t, **({"s": s} if s != t else {}), "p": p, **({"h": 1} if h else {})})
     return dict(lines=lines, sheets=[dict(title=sheets[i]["title"], artist=sheets[i]["artist"]) for i in used], sung=len(w), known=known)
 
 
@@ -281,27 +326,44 @@ def ask(todo):
     return got
 
 
-if __name__ == "__main__":
-    a = [x for x in sys.argv[1:] if not x.startswith("--")]
-    H, keys = a[0].rstrip("/") + "/", a[1:]
-    keys = keys or sorted(f[:-5] for f in os.listdir(H) if f.endswith(".json"))
-    keys = [k for k in keys if os.path.exists(f"{H}{k}.json") and os.path.isdir(S + k)]
-    heard = {k: read(f"{H}{k}.json", []) for k in keys}
-    done, todo = {}, keys
-    for turn in range(2 if "--ask" in sys.argv else 1):
-        sheets, index = shelf(), collections.defaultdict(set)
-        for i, x in enumerate(sheets):
-            for _, t in x["lines"]:
-                for g in trios(words(t)):
-                    index[g].add(i)
-        for k in todo:
-            done[k] = song(k, heard[k], sheets, index)
-        todo = [k for k in todo if done[k]["sung"] >= 20 and done[k]["known"] < 0.8 * done[k]["sung"]]
-        if turn or "--ask" not in sys.argv or not ask([(k, done[k]) for k in todo]):
-            break
+def lay(k):
+    return k, song(k, read(f"{H}{k}.json", []), SHEETS, INDEX)
+
+
+def match(keys, jobs):
+    """Lays every sheet over these songs and writes what came out."""
+    global SHEETS, INDEX
+    SHEETS, INDEX = shelf(), collections.defaultdict(set)
+    for i, x in enumerate(SHEETS):
+        for _, t in x["lines"]:
+            for g in trios(words(t)):
+                INDEX[g].add(i)
+    if jobs > 1:
+        with multiprocessing.get_context("fork").Pool(jobs) as p:
+            done = dict(p.imap_unordered(lay, keys))
+    else:
+        done = dict(map(lay, keys))
     for k, r in done.items():
-        write(f"{S}{k}/lyrics.json", r)
+        if r["lines"]:
+            write(f"{S}{k}/lyrics.json", r)
+        elif os.path.exists(f"{S}{k}/lyrics.json"):  # nobody sings in it
+            os.remove(f"{S}{k}/lyrics.json")
         if len(done) < 12:
             print(k, r["known"], "of", r["sung"], "words on a sheet;", " + ".join(f"{x['title']} / {x['artist']}" for x in r["sheets"]))
     n = [r for r in done.values() if r["lines"]]
-    print(len(done), "songs,", len(n), "with lyrics,", sum(len(r["lines"]) for r in n), "lines;", sum(r["known"] >= 0.7 * r["sung"] for r in n), "mostly from a published sheet,", sum(r["known"] < 0.3 * r["sung"] for r in n), "mostly as heard")
+    print(len(done), "songs,", len(n), "with lyrics,", sum(len(r["lines"]) for r in n), "lines,", sum(not x.get("h") for r in n for x in r["lines"]), "of them published;", sum(r["known"] >= 0.7 * r["sung"] for r in n), "songs mostly from a sheet,", sum(r["known"] < 0.3 * r["sung"] for r in n), "mostly as heard", flush=True)
+
+
+if __name__ == "__main__":
+    a = [x for x in sys.argv[1:] if not x.startswith("--")]
+    jobs = next((int(x[7:]) for x in sys.argv if x.startswith("--jobs=")), 1)
+    H = a[0].rstrip("/") + "/"
+    keys = [k for k in a[1:] or sorted(f[:-5] for f in os.listdir(H) if f.endswith(".json")) if os.path.exists(f"{H}{k}.json") and os.path.isdir(S + k)]
+    if "--find" not in sys.argv:
+        match(keys, jobs)
+    if "--ask" in sys.argv or "--find" in sys.argv:
+        r = {k: read(f"{S}{k}/lyrics.json", dict(lines=[], sung=0, known=0)) for k in keys}
+        got = ask([(k, x) for k, x in r.items() if x["sung"] >= 20 and x["known"] < 0.8 * x["sung"]])
+        print(got, "new sheets", flush=True)
+        if got and "--ask" in sys.argv:
+            match(keys, jobs)
