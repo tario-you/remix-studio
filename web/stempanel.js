@@ -20,6 +20,13 @@ const wav = (b) => {
   h.setUint32(40, b.byteLength, true);
   return new Blob([h, b], { type: 'audio/wav' });
 };
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+// the heading of one song inside a mix of several, and where it is heard
+export const inside = (mk, x) => {
+  const h = mk('h2', '', x.artist ? `${x.title} by ${x.artist}` : x.title),
+    at = (x.at || []).map(([a, b]) => `${clock(a)} to ${clock(b)}`).join(', ');
+  return at ? [h, mk('p', 'lead', `Heard at ${at}`)] : [h];
+};
 export const stemName = (s) => NAMES[s] || T[s].name.replace(' (real)', '');
 // the shape of a stem, and how far it has played (now: 0 to 1, or -1)
 export function wave(cv, x, now) {
@@ -100,12 +107,9 @@ export function stemPanel({ revoice, S, mk, sides, mutate, id, pause, size, sile
   };
   const list = () => {
     const n = S.song.peaks,
-      real = (info.real || []).map((r) => ({
-        ...r,
-        key: `real:${r.file}`,
-        dur: r.sec,
-        color: r.voice ? T.vocals.color : '#8aa0ac',
-      })),
+      own = (r) => ({ ...r, key: `real:${r.file}`, dur: r.sec, color: r.voice ? T.vocals.color : '#8aa0ac' }),
+      real = (info.real || []).map(own),
+      songs = (info.songs || []).map((x) => ({ ...x, rows: x.stems.map(own) })),
       cut = S.song.stems.map((s, i) => ({
         key: s,
         stem: s,
@@ -116,7 +120,7 @@ export function stemPanel({ revoice, S, mk, sides, mutate, id, pause, size, sile
         dur: S.song.dur,
         peaks: S.peaks.subarray(i * n, (i + 1) * n),
       }));
-    return { real, cut };
+    return { real, cut, songs };
   };
   const draw = (cv, x) => wave(cv, x, on?.key === x.key ? at() / x.dur : -1);
   // a part drawn as notes still plays the stem itself, until a note in it is changed: then it counts as in the remix too
@@ -197,12 +201,14 @@ export function stemPanel({ revoice, S, mk, sides, mutate, id, pause, size, sile
   const rows = () => {
     const w = document.querySelector('#stems');
     if (!w) return;
-    const { real, cut } = list(),
+    const { real, cut, songs } = list(),
       focus = document.activeElement?.dataset?.k;
-    shown = [...real, ...cut];
+    shown = [...real, ...songs.flatMap((x) => x.rows), ...cut];
     w.replaceChildren(
       ...(info.from ? [mk('p', 'lead', info.from)] : []),
-      ...(real.length ? [mk('h2', '', 'Real recordings'), ...real.map(row), mk('h2', '', 'Split into layers')] : []),
+      ...(real.length ? [mk('h2', '', 'Real recordings'), ...real.map(row)] : []),
+      ...songs.flatMap((x) => [...inside(mk, x), ...x.rows.map(row)]),
+      ...(real.length || songs.length ? [mk('h2', '', songs.length ? 'This mix split into layers' : 'Split into layers')] : []),
       ...cut.map(row),
     );
     for (const x of shown) draw(x.cv, x);

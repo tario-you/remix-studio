@@ -1,12 +1,14 @@
 // The song library: what is hot, what he likes, and what is ready to remix. One row a song: hear it, hear its stems, remix it.
 import { T } from './engine.js';
-import { stemName, wave } from './stempanel.js';
-export function songLibrary({ mk, J, open, current, file, box, pause, silent, say }) {
+import { inside, stemName, wave } from './stempanel.js';
+export function songLibrary({ mk, J, open, current, file, box, pause, silent, say, lyrics }) {
   const S = { lists: [], ready: [], jobs: {}, have: [], near: {}, tab: null, q: '', shown: false, timer: 0, want: null };
   let on = null, // { id, part, at, pad } what is playing
     spread = null, // the song whose stems are listed
     shown = [];
   const info = {}; // song id -> its stems
+  let sung = {}, // song id -> its first line with what is typed
+    typed = 0;
   const halt = () => {
     const pad = on?.pad;
     on = null;
@@ -22,6 +24,8 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
     halt();
     if (!same) {
       pause();
+      const from = S.ready.find((s) => s.id === id)?.start;
+      if (at == null && part === 'song' && from != null) at = from;
       const pad = new Audio(
         `/api/songs/${id}/preview?part=${encodeURIComponent(part)}${at == null ? '' : `&at=${at.toFixed(2)}`}`,
       );
@@ -37,6 +41,13 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
     }
     rows();
   };
+  // which song can be heard here, and the second of it
+  const where = () =>
+    on?.at != null
+      ? { id: on.id, sec: on.at + on.pad.currentTime }
+      : on
+        ? { id: on.id, sec: (info[on.id]?.start ?? 0) + on.pad.currentTime }
+        : null;
   const hearing = (id, part, name) => {
     const live = on?.id === id && on.part === part,
       b = mk('button', live ? 'hear on' : 'hear', live ? 'Stop' : 'Play');
@@ -46,6 +57,7 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
     b.onclick = () => hear(id, part);
     return b;
   };
+  const own = (x) => ({ ...x, part: x.file, dur: x.sec, color: x.voice ? T.vocals.color : '#8aa0ac' });
   const spreadOut = async (id) => {
     spread = spread === id ? null : id;
     if (on && on.part !== 'song') halt();
@@ -60,7 +72,8 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
       info[id] = {
         from: d.from,
         start: d.start,
-        real: d.real.map((x) => ({ ...x, part: x.file, dur: x.sec, color: x.voice ? T.vocals.color : '#8aa0ac' })),
+        real: d.real.map(own),
+        songs: d.songs.map((x) => ({ ...x, rows: x.stems.map(own) })),
         cut: d.stems.map((s, i) => ({
           part: s,
           name: stemName(s),
@@ -95,7 +108,10 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
       return r;
     };
     if (d.from) w.append(mk('p', 'lead', d.from));
-    if (d.real.length) w.append(mk('h2', '', 'Real recordings'), ...d.real.map(one), mk('h2', '', 'Split into layers'));
+    if (d.real.length) w.append(mk('h2', '', 'Real recordings'), ...d.real.map(one));
+    for (const x of d.songs) w.append(...inside(mk, x), ...x.rows.map(one));
+    if (d.real.length || d.songs.length)
+      w.append(mk('h2', '', d.songs.length ? 'This mix split into layers' : 'Split into layers'));
     w.append(...d.cut.map(one));
     return w;
   };
@@ -132,6 +148,14 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
         [x.artist, x.plays && `${x.plays} views`, S.near[x.key] && `This is ${S.near[x.key]}`].filter(Boolean).join(' · '),
       ),
     );
+    const l = sung[x.key];
+    if (l && ready) {
+      const b = mk('button', 'line');
+      b.append(mk('i', '', '▶'), l.t);
+      b.setAttribute('aria-label', `Play from: ${l.t}`);
+      b.onclick = () => hear(id, 'song', Math.max(0, l.a - 0.25));
+      t.append(b);
+    }
     if (x.rank) r.append(mk('span', 'rank', x.rank));
     if (ready) r.append(hearing(id, 'song', x.title));
     r.append(t);
@@ -149,6 +173,11 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
       b.setAttribute('aria-label', `${b.textContent} ${x.title}`);
       b.onclick = () => (ready ? go(id) : get(x));
       if (ready) {
+        const w = mk('button', 'use', 'Lyrics');
+        w.dataset.k = `lyrics ${id}`;
+        w.setAttribute('aria-label', `Lyrics of ${x.title}`);
+        w.onclick = () => lyrics.show({ id, title: x.title }, sung[id]?.i ?? null);
+        if (S.ready.find((s) => s.id === id)?.sung) r.append(w);
         const s = mk('button', spread === id ? 'use on' : 'use', 'Stems');
         s.dataset.k = `stems ${id}`;
         s.setAttribute('aria-expanded', spread === id);
@@ -170,7 +199,7 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
     shown = [];
     const l = S.tab === 'ready' ? S.ready.map((s) => ({ ...s, key: s.id })) : S.lists.find((x) => x.id === S.tab)?.songs || [],
       q = S.q.toLowerCase().trim(),
-      f = l.filter((x) => !q || `${x.title} ${x.artist || ''} ${x.album || ''}`.toLowerCase().includes(q));
+      f = l.filter((x) => !q || sung[x.key] || `${x.title} ${x.artist || ''} ${x.album || ''}`.toLowerCase().includes(q));
     // what no site has goes to the end
     const lost = (x) => !!S.jobs[x.key]?.error && !S.have.includes(x.key) && !S.ready.some((s) => s.id === x.key);
     f.sort((a, b) => lost(a) - lost(b));
@@ -196,9 +225,20 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
       b.onclick = () => ((S.tab = k), draw());
       tabs.append(b);
     }
-    Object.assign(q, { type: 'search', placeholder: 'Search the song or the singer', value: S.q });
+    Object.assign(q, { type: 'search', placeholder: 'Search the song, the singer or the lyrics', value: S.q });
     q.setAttribute('aria-label', 'Search songs');
-    q.oninput = () => ((S.q = q.value), rows());
+    q.oninput = () => {
+      S.q = q.value;
+      rows();
+      const me = ++typed;
+      setTimeout(async () => {
+        if (me !== typed) return;
+        const l = S.q.trim() ? await J(`/api/lyrics?q=${encodeURIComponent(S.q)}`).catch(() => []) : [];
+        if (me !== typed) return;
+        sung = Object.fromEntries(l.map((x) => [x.id, x.lines[0]]));
+        rows();
+      }, 140);
+    };
     add.onclick = () => (hide(), file());
     x.onclick = hide;
     top.append(q, add, x);
@@ -233,5 +273,5 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
     draw();
     tick();
   };
-  return { S, show, hide, quiet, playing: () => on, toggle: () => (S.shown ? hide() : show()) };
+  return { S, show, hide, quiet, hear, where, playing: () => on, toggle: () => (S.shown ? hide() : show()) };
 }
