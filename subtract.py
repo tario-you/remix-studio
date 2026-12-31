@@ -5,8 +5,8 @@
 """the original minus its official instrumental -> the true voice.
 subtract.py --orig A --inst B --out vocals.wav
 Lines the two up to a fraction of a sample (offset, drift, polarity, tone, and the level as the mix pushes the band down under
-the voice) and subtracts. The last line printed is JSON: {"left_db", "phase", "stem", "why", ...}. left_db is how loud the
-leftover is, against the song itself, where nobody sings: -20 is a tenth of it. Above -15 it is not a stem, and "stem" is false.
+the voice), subtracts, and turns down what little stays of the band. The last line printed is JSON: {"left_db", "phase", "stem", "why", ...}. left_db is how loud the
+leftover is, against the song itself, where nobody sings, before that turning down: -20 is a tenth of it. Above -15 it is not a stem, and "stem" is false.
 phase tells a real instrumental from the original with its voice taken out by a splitter: see phase()."""
 
 import argparse, json, os, sys
@@ -57,7 +57,7 @@ def whiten(x):
 
 
 def moved(x, c, s, n):
-    """x read at c + (1 + s) * t for each of n samples t, which is between its own samples."""
+    """x read at c + (1 + s) * t for each of n samples t: at places between its own samples."""
     out = np.empty((n, x.shape[1]), "f4")
     for k in range(x.shape[1]):
         if s:  # eight times the rate first, so that a straight line between two samples is close enough
@@ -104,7 +104,7 @@ def line_up(a, b, sr=SR):
     if on.sum() < max(3, 0.25 * len(T)):
         return None
     s, c = np.polyfit(T[on], K[on], 1, w=np.abs(M[on]))
-    if abs(s) < 1.5e-6:  # the same clock
+    if abs(s) * len(a) < 0.2:  # the same clock
         s, c = 0.0, np.average(K[on], weights=np.abs(M[on]))
     how = dict(offset=round(float(c) / sr, 5), ppm=round(float(s) * 1e6, 1), match=round(float(on.mean()), 2), flip=bool(np.median(M[on]) < 0))
     return moved(b, float(c), float(s), len(a)), how
@@ -159,9 +159,16 @@ def ride(A, B, R):
     return np.clip((m((A[k] * np.conj(B[k])).real) + q.max() * 1e-6) / (q + q.max() * 1e-6), 0.5, 1.15).astype("f4")
 
 
-def compare(a, b, sr=SR):
+def hush(R, B, rho):
+    """Turns down what the leftover R owes to the band B: rho is how much of B stays at each pitch where nobody sings. A voice well
+    above that passes as it is. On a mix made for the test, it took the voice from 17 dB to 24 dB of the true one."""
+    near = lambda X: ndimage.uniform_filter(np.abs(X) ** 2, (9, 1, 3))
+    return np.clip(1 - 1.5 * rho * near(B) / (near(R) + 1e-20), 0.01, 1).astype("f4")
+
+
+def compare(a, b, sr=SR, clean=False):
     """How well b, an instrumental, goes out of a, the original; b is on a's clock already. Returns what is left, as pitches over
-    time (None when it is no use), and the facts."""
+    time (None when it is no use), and the facts. clean: with hush()."""
     A, B = stft(a, sr), stft(b, sr)
     low = np.ones(A.shape[2], bool)
     for turn in range(3):  # the tone from where nobody sings, and where nobody sings from what is left
@@ -180,6 +187,15 @@ def compare(a, b, sr=SR):
     sung = (m(R) - m(A) > max(-9, left + 6)) & (m(A) > np.percentile(m(A), 90) - 20)
     ph = phase(A, B, sung)
     how = dict(left_db=left, phase=ph, still_sec=round(sec, 1), sung_sec=round(float(sung.sum() / BEAT), 1), pushed=round(float(np.median(g[sung])), 2) if sung.any() else 1.0)
+    # the same by pitch: two files squeezed by different codecs agree well low down and badly high up
+    p = lambda X: ndimage.uniform_filter1d((np.abs(X[:, :, low]) ** 2).sum((1, 2)), 41)
+    pa, pb, pr = p(A), p(B), p(R)
+    how["left_by_hz"] = {n: int(round(float(db(pr[band(*k)].sum() / pa[band(*k)].sum())))) for n, k in (("60", (60, 1000)), ("1000", (1000, 4000)), ("4000", (4000, 8000)), ("8000", (8000, min(16000, sr / 2 - 100)))) if k[0] < sr / 2 - 200}
+    if clean:
+        R *= hush(R, B, (pr / (pb + 1e-20))[:, None, None])
+        top = int(np.where(pb > 0.03 * pa)[0].max(initial=0)) + 1  # where the instrumental ends, an old mp3 at 16 kHz say, the voice does too
+        R[top:] = 0
+        how |= dict(after_db=round(float(db(e(R, low) / e(A, low))), 1), reach_hz=int(round(top * BASE, -2)))
     if sung.sum() < 0.08 * len(sung):
         return R, how | dict(stem=False, why="the two are the same all through: it has the voice in it too" if left < -8 else "never cancels: another recording or a changed copy")
     if ph is not None and ph > SPLIT:
@@ -205,7 +221,7 @@ def voice(orig, inst, out):
         return dict(stem=False, why="does not line up: another recording")
     n, sides, hows = 4096, [], []
     for c in (0, 1):
-        R, how = compare(a[:, c : c + 1], l[0][:, c : c + 1])
+        R, how = compare(a[:, c : c + 1], l[0][:, c : c + 1], clean=True)
         if R is None:
             return l[1] | how
         sides.append(signal.istft(R[:, 0], SR, "hann", n, n - n // 4)[1][: len(a)])

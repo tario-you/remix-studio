@@ -21,7 +21,7 @@ import numpy as np
 import zhconv
 from yt_dlp import YoutubeDL
 from yt_dlp.networking import Request
-from subtract import FLOOR, SPLIT, band, check, db, line_up, load, phase, stft, tone, voice
+from subtract import SPLIT, band, check, db, line_up, load, phase, stft, tone, voice
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 Q = 16000  # the rate the checks are made at
@@ -268,6 +268,9 @@ def stems(title, artist, sec, out, src):
     t0, RESTS = time.time(), os.path.join(src, "rests.json")
     s = Song(title, artist, sec, src)
     os.makedirs(out, exist_ok=True)
+    for f in os.listdir(out):  # of a run that was stopped
+        if f.startswith("part-"):
+            shutil.rmtree(os.path.join(out, f))
     card = dict(title=title, artist=artist, sec=sec, files={}, voice="split", seen=[])
     with tempfile.TemporaryDirectory(prefix="part-", dir=out) as d, ThreadPoolExecutor(3) as pool:
         ref = pool.submit(s.sample)
@@ -333,7 +336,7 @@ def stems(title, artist, sec, out, src):
             for e in insts:
                 if "file" in e:
                     e["how"] = check(o["low"], e["low"], Q)
-            fine = sorted([e for e in insts if e.get("how", {}).get("stem")], key=lambda e: e["how"]["left_db"])
+            fine = sorted([e for e in insts if e.get("how", {}).get("stem")], key=lambda e: e["how"]["left_db"] - min(e["top_hz"], 20000) / 4000)  # 4 kHz more is worth a decibel
             if fine:  # the pair that cancels best, among the clean copies of the original
                 best = fine[0]
                 for x in good[1:3]:
@@ -359,9 +362,9 @@ def stems(title, artist, sec, out, src):
             put(card, "orig", o, d, out, proof=proof, match_db=o["match_db"], official=official(o))
     if "inst" in card["files"]:  # the voice itself, at full quality: its own reading decides
         h = voice(*(f"{out}/{card['files'][f]['file']}" for f in ("orig", "inst")), f"{out}/voice.flac")
-        card["files"]["inst"] |= {k: h[k] for k in ("left_db", "phase", "still_sec") if k in h}
+        card["files"]["inst"] |= {k: h[k] for k in ("left_db", "left_by_hz", "phase", "still_sec") if k in h}
         if h["stem"]:
-            card["files"]["voice"] = dict(file="voice.flac", made="orig minus inst", left_db=h["left_db"])
+            card["files"]["voice"] = dict(file="voice.flac", made="orig minus inst", left_db=h["left_db"], after_db=h["after_db"], reach_hz=h["reach_hz"])
         else:
             card |= dict(voice="acapella" if "acapella" in card["files"] else "split", why=h["why"])
             if os.path.exists(f"{out}/voice.flac"):
@@ -381,14 +384,14 @@ def load_ref(ref, d):
     return ref["low"]
 
 
-def put(card, kind, e, d, out, **more):
-    """Keeps a file as DIR/kind.*, in the place of an older one."""
+def put(card, part, e, d, out, **more):
+    """Keeps a file as DIR/part.*, in the place of an older one."""
     for f in os.listdir(out):
-        if f.startswith(kind + "."):
+        if f.startswith(part + "."):
             os.remove(os.path.join(out, f))
-    name = kind + os.path.splitext(e["file"])[1]
+    name = part + os.path.splitext(e["file"])[1]
     shutil.copyfile(e["file"], os.path.join(out, name))
-    card["files"][kind] = dict(file=name, **{k: e[k] for k in FILE}, sec=e["real_sec"], **more)
+    card["files"][part] = dict(file=name, **{k: e[k] for k in FILE}, sec=e["real_sec"], **more)
 
 
 def library(L, wait):
@@ -396,6 +399,8 @@ def library(L, wait):
     RESTS, asked = f"{L}/src/rests.json", {}
     read = lambda f: json.load(open(f)) if os.path.exists(f) else {}
     end, busy, mine = time.time() + wait, set(), threading.Lock()
+
+    song = lambda r: r and (r.get("title"), r.get("artist"))
 
     def todo():
         """The next song without a card, or else one that a site still owes an answer."""
@@ -405,7 +410,7 @@ def library(L, wait):
             return None
         again = None
         for k, r in rows.items():
-            if k in busy or not r.get("title"):
+            if k in busy or not r.get("title") or any(song(rows.get(q)) == song(r) for q in busy):
                 continue
             c = read(f"{L}/orig/{k}/card.json")
             if not c or (c["title"], c["artist"]) != (r["title"], r.get("artist") or ""):
@@ -431,7 +436,7 @@ def library(L, wait):
             out = f"{L}/orig/{k}"
             try:
                 # the same song under another mix: one folder, and a card that points to it
-                twin = next((q for q, c in rows.items() if q != k and (c.get("title"), c.get("artist")) == (r["title"], r.get("artist")) and os.path.exists(f"{L}/orig/{q}/card.json") and "same" not in read(f"{L}/orig/{q}/card.json")), None)
+                twin = next((q for q, c in rows.items() if q != k and song(c) == song(r) and os.path.exists(f"{L}/orig/{q}/card.json") and "same" not in read(f"{L}/orig/{q}/card.json")), None)
                 if twin:
                     os.makedirs(out, exist_ok=True)
                     json.dump(dict(title=r["title"], artist=r.get("artist") or "", same=twin), open(f"{out}/card.json", "w"), ensure_ascii=False)
