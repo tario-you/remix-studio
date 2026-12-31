@@ -278,11 +278,9 @@ def stems(title, artist, sec, out, src):
         every = s.look()
         ref = ref.result()
         if ref:
-            e = dict(url=ref["url"])
             try:
                 with YoutubeDL({**s.find["quiet"], "outtmpl": f"{d}/ref.%(ext)s", "fixup": "never", "extract_flat": False, "ignoreerrors": False}) as y:
-                    e["file"] = y.prepare_filename(y.extract_info(ref["url"], download=True))
-                e["low"] = load(e["file"], Q, 1)
+                    ref_low = load(y.prepare_filename(y.extract_info(ref["url"], download=True)), Q, 1)
                 card["sample"] = ref
             except Exception as x:
                 say("sample", str(x)[:100])
@@ -312,7 +310,7 @@ def stems(title, artist, sec, out, src):
         have = [e for e in pick if "file" in e]
         for e in have:
             if ref:
-                e["match_db"] = alike(load_ref(ref, d), e["low"])
+                e["match_db"] = alike(ref_low, e["low"])
             else:
                 e["match_db"] = min([alike(x["low"][Q * 20 : Q * 80], e["low"]) for x in have if x is not e and len(x["low"]) > Q * 90] or [0.0])
         good = [e for e in have if e["match_db"] <= -6]
@@ -379,12 +377,6 @@ def stems(title, artist, sec, out, src):
     return card
 
 
-def load_ref(ref, d):
-    if "low" not in ref:
-        ref["low"] = load(next(os.path.join(d, f) for f in os.listdir(d) if f.startswith("ref.")), Q, 1)
-    return ref["low"]
-
-
 def put(card, part, e, d, out, **more):
     """Keeps a file as DIR/part.*, in the place of an older one."""
     for f in os.listdir(out):
@@ -406,7 +398,7 @@ def library(L, wait):
     def todo():
         """The next song without a card, or else one that a site still owes an answer."""
         try:
-            rows = read(f"{L}/origin.json") | read(f"{L}/orig/more.json")
+            rows = read(f"{L}/orig/more.json") | read(f"{L}/origin.json")
         except ValueError:  # being written
             return None
         again = None
