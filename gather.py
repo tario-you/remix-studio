@@ -171,6 +171,8 @@ class Song:
                 raise ValueError(f"{e['site']} has it, to be paid for")
             if not rests.over(e["site"]):
                 raise ValueError(f"{e['site']} is resting")
+            if e["site"] == "Bilibili":
+                s.find["pace"]()
             for kind in ("bestaudio/best", "bestaudio[ext=m4a]/worst"):  # a video whose one file is refused may give its other
                 try:
                     with YoutubeDL({**s.find["quiet"], "extract_flat": False, "ignoreerrors": False, "noplaylist": True, "fixup": "never", "format": kind, "outtmpl": os.path.join(d, f"{e['kind']}-{e['n']}.%(ext)s"), "overwrites": True}) as y:
@@ -312,10 +314,21 @@ def jobs(L, ways=0):
     return sorted(out, key=lambda j: "/" in j[0])  # what is sung first, the borrowed pieces after
 
 
+def owed(card):
+    """The sites that did not answer while this song was looked for, or that found it and then asked for a rest."""
+    return set(card.get("missed", [])) | {t["why"].split()[0] for t in card.get("seen", []) if "is resting" in (t.get("why") or "")}
+
+
 def place(d, out):
-    """Moves what won in the measured folder d into out, its card last. What is there already stays: somebody may be reading it."""
+    """Moves what won in the measured folder d into out, its card last. What is there already stays, since somebody may be reading
+    it: a better find comes beside it, under a name of its own."""
     os.makedirs(out, exist_ok=True)
-    card, name = read(f"{d}/card.json"), {}
+    card, old, name = read(f"{d}/card.json"), read(f"{out}/card.json"), {}
+    good = lambda c: (("split", "subtract", "acapella").index(c.get("voice", "split")), len([t for t in c.get("stems", []) if t["kind"] != "orig-as-first-listed"]), bool(c.get("orig")))
+    if old.get("ready") and good(card) <= good(old):
+        shutil.rmtree(d)
+        write(f"{out}/card.json", old | dict(missed=card.get("missed", []), seen=card["seen"]))
+        return old
     for t in [card["orig"] or {}] + card["stems"]:
         if t:
             stem, ext = os.path.splitext(t["file"])
@@ -342,7 +355,8 @@ def settle(L):
     home = {song(c): (w, c) for w, _, _ in l for c in [read(f"{L}/orig/{w}/card.json")] if c.get("ready") and "same" not in c}
     for where, key, r in l:
         w, c = home.get(song(r), ("", {}))
-        if c and not read(f"{L}/orig/{where}/card.json"):
+        mine = read(f"{L}/orig/{where}/card.json")
+        if c and (not mine or mine.get("same") == w and mine["voice"] != c["voice"]):
             os.makedirs(f"{L}/orig/{where}", exist_ok=True)
             m = c.get("mixes", {}).get(key)
             write(f"{L}/orig/{where}/card.json", dict(title=r["title"], artist=r["artist"], same=w, voice=c["voice"], ready=True) | ({} if m is None else dict(mix_match=m, same_recording=m > 0.95)))
@@ -350,6 +364,7 @@ def settle(L):
 
 def library(L, ways, wait):
     end, taken, mine = time.time() + wait, {}, threading.Lock()
+    rests.file = f"{L}/src/rests.json"
     inbox = lambda where: f"{L}/orig/.in/" + where.replace("/", "-")
 
     def next_():
@@ -362,6 +377,11 @@ def library(L, ways, wait):
                 continue
             taken[where] = song(r)
             return where, key, r
+        for where, key, r in l:  # then those that a site still owes an answer, once it has had its rest
+            c = read(f"{L}/orig/{where}/card.json")
+            if where not in taken and c.get("ready") and c.get("voice") == "split" and "same" not in c and owed(c) and all(map(rests.over, owed(c))) and not os.path.exists(inbox(where)):
+                taken[where] = song(r)
+                return where, key, r
 
     def seat():
         while True:
