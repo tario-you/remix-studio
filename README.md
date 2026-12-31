@@ -86,6 +86,7 @@ The lists are yours to fill, in `songs/_library/lists.json`:
 - `key` is any short name of letters and numbers, one per song.
 - `sec` is the official length. It is optional, and helps the finder skip live versions and covers.
 - `fill.py` works through the lists, and `find.py` looks on Kuwo and Bilibili first, then SoundCloud, NetEase and YouTube. Songs belong to the people who made them, so none come with this repo.
+- `origin.py` names the song a DJ mix, remix or sped-up clip was made from: the first singer, the real title and its length. It asks Kugou, NetEase and Shazam what they hear, writes down what is sung with a small speech model on your computer and looks for those words in published lyrics, and says how many of these agree.
 
 ### Real vocals
 
