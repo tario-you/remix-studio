@@ -42,7 +42,7 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
     if (!same) {
       pause();
       const from = S.ready.find((s) => s.id === id)?.start;
-      if (at == null && part === 'song' && from != null) at = from;
+      if (at == null && part === whole(id) && from != null) at = from;
       const src = `/api/songs/${id}/preview?part=${encodeURIComponent(part)}${at == null ? '' : `&at=${at.toFixed(3)}`}`,
         pad = to ? loop(`${src}&to=${to.toFixed(3)}`, silent, to - at) : new Audio(src);
       pad.volume = silent ? 0 : 1;
@@ -60,6 +60,17 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
   // which song can be heard here, and the second of it
   const where = () => (on ? { id: on.id, sec: (on.at ?? info[on.id]?.start ?? 0) + on.pad.currentTime } : null);
   const isReady = (id) => S.ready.find((s) => s.id === id);
+  // the song as it plays from its cover, from its bars and with the space bar: always the same recording
+  const whole = (id) => isReady(id)?.whole || 'song';
+  let rest = null; // where the space bar stopped it
+  const space = () => {
+    if (on) {
+      const w = where();
+      rest = on.part === whole(on.id) ? w : null;
+      return quiet();
+    }
+    if (pick) hear(pick, whole(pick), rest?.id === pick ? rest.sec : undefined);
+  };
   // what is known of a song, from whichever list has it
   const about = (id) => {
     const x = S.lists.flatMap((l) => l.songs).find((x) => x.key === id),
@@ -133,14 +144,14 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
     });
   };
   const play = (id, title, c) => {
-    const live = on?.id === id && on.part === 'song',
+    const live = on?.id === id && on.part === whole(id),
       b = mk('button', live ? 'art on' : 'art');
     b.dataset.k = `play ${id}`;
     b.setAttribute('aria-label', `${live ? 'Stop' : 'Play'} ${title}`);
     b.append(cover(mk, c, title), mk('i', '', live ? '■' : '▶'));
     b.onclick = (e) => {
       e.stopPropagation();
-      hear(id, 'song');
+      hear(id, whole(id));
     };
     return b;
   };
@@ -440,5 +451,5 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
     if (back || innerWidth >= 900) choose(back || pick || current());
     tick();
   };
-  return { S, show, hide, quiet, hear, where, choose, playing: () => on, toggle: () => (S.shown ? hide() : show()) };
+  return { S, show, hide, quiet, hear, space, where, choose, playing: () => on, toggle: () => (S.shown ? hide() : show()) };
 }

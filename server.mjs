@@ -300,6 +300,13 @@ const djs = (id) => {
     f = path.join(LIB, 'src', path.basename(c.file || '-'));
   return fs.existsSync(f) ? { f, sec: c.sec } : null;
 };
+const byOriginal = (from, songs) => songs.length > 0 && !/^Split from (the|a) DJ mix/.test(from);
+// a second of the original, on the clock of the DJ's file: where he plays it, or else where that song is on longest
+const inMix = (songs, sec) => {
+  for (const b of songs.flatMap((x) => x.bits || []))
+    if (b.at?.length && sec >= b.from && sec < b.to) return b.at[0][0] + (sec - b.from) / (b.speed || 1);
+  return songs.flatMap((x) => x.at || []).sort((a, b) => b[1] - b[0] - (a[1] - a[0]))[0]?.[0] ?? 0;
+};
 const parts = (id) => {
   const d = dir(id),
     s = read(path.join(d, 'song.json'), null);
@@ -307,12 +314,12 @@ const parts = (id) => {
   const { from, real = [], songs = [], swap } = read(path.join(d, 'stems.json'), {}),
     c = covers().inside;
   for (const x of songs) x.cover = coverOf(c[`${x.title}|${x.artist}`]);
-  const mix = songs.length && !/^Split from (the|a) DJ mix/.test(from) ? djs(id)?.sec : 0; // else what plays is the mix itself
+  const mix = byOriginal(from, songs) ? djs(id)?.sec : 0; // else what plays is the mix itself
   // the shouts, chops and effects a DJ lays over the songs, each cut out: [{id, t, at: [[from, to]...] in the mix, file, from}]
   const little = ['voices', 'sounds'].flatMap((k) =>
     read(path.join(LIB, 'orig', id, `little-${k}.json`), []).map((x) => ({ ...x, id: `${k}:${x.id}`, voice: k === 'voices' })),
   );
-  return { dur: s.dur, start: best(s), stems: s.stems, n: s.peaks, from, real, songs, swap, mix, little };
+  return { dur: s.dur, start: mix ? inMix(songs, best(s)) : best(s), stems: s.stems, n: s.peaks, from, real, songs, swap, mix, little };
 };
 function preview(q, r, id, u) {
   const d = dir(id),
@@ -483,8 +490,9 @@ const coverOf = (c) => (c ? `/songs/_library/covers/${c.file}` : undefined);
 // how many songs a mix is made of, and how many stems there are to hear beside the split layers: those of the songs in it,
 // and the real recordings, where a real voice stands in for the split one
 const inIt = (id) =>
-  still(path.join(SONGS, id, 'stems.json'), { mix: 0, more: 0 }, ({ songs = [], real = [] }) => ({
+  still(path.join(SONGS, id, 'stems.json'), { mix: 0, more: 0 }, ({ from, songs = [], real = [] }) => ({
     mix: songs.length,
+    dj: byOriginal(from, songs) ? songs : null,
     more:
       songs.reduce((n, x) => n + x.stems.length, 0) + real.length - (real.some((x) => x.voice && x.name === 'Voice') ? 1 : 0),
   }));
@@ -494,8 +502,9 @@ const library = () => ({
   code: code(),
   lists: lists(),
   ready: ready().map((s) => {
-    const { mix, more } = inIt(s.id);
-    return { ...s, mix, stems: s.stems + more };
+    const { mix, more, dj } = inIt(s.id);
+    // whole: what plays when the song is played, the DJ's own file or the stems, and from which second
+    return { ...s, mix, stems: s.stems + more, ...(dj ? { whole: 'mix', start: inMix(dj, s.start) } : { whole: 'song' }) };
   }),
   covers: Object.fromEntries(Object.entries(covers().songs).map(([k, c]) => [k, coverOf(c)])),
   ...found(),
