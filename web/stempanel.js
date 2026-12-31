@@ -25,7 +25,11 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStar
 export const inside = (mk, x) => {
   const h = mk('h2', '', x.artist ? `${x.title} by ${x.artist}` : x.title),
     at = (x.at || []).map(([a, b]) => `${clock(a)} to ${clock(b)}`).join(', ');
-  return at ? [h, mk('p', 'lead', `Heard at ${at}`)] : [h];
+  return [
+    h,
+    ...(at ? [mk('p', 'lead', `Heard at ${at}`)] : []),
+    ...(x.stems?.length ? [] : [mk('p', 'lead', 'No stems yet: no open copy of this song found.')]),
+  ];
 };
 export const stemName = (s) => NAMES[s] || T[s].name.replace(' (real)', '');
 // the shape of a stem, and how far it has played (now: 0 to 1, or -1)
