@@ -2,6 +2,8 @@ import { TRACKS, T, SR, FPS, Assets, Player, renderMix, barSec, variant, linked,
 import { FEELS, feel, stutter, unstutter, putFx, beat } from './remix.js';
 import { layout, paint, overlay, barAt, xOf, rows, rollPat, sung } from './view.js';
 import { DJ, SOUNDS, MORE } from './sounds.js';
+import { SLOTS } from './keys.js';
+import { keyPanel } from './keypanel.js';
 const $ = (s) => document.querySelector(s),
   cv = $('#c'),
   cx = cv.getContext('2d', { alpha: false }),
@@ -229,7 +231,7 @@ const pickPats = () => {
 const newId = () => `u${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`;
 
 async function open(song) {
-  await loadShots();
+  await Promise.all([loadShots(), keys.load()]);
   S.side ??= shots.all.length ? 'clips' : 'sounds';
   player?.stop();
   id = song;
@@ -292,6 +294,7 @@ async function open(song) {
   dirty = true;
 }
 async function play() {
+  keys.stop();
   if (S.demo) return hush();
   if (S.tuning) {
     resume = resume == null ? player.pos : null; // starts, or doesn't, when the new pitch is ready
@@ -380,6 +383,7 @@ export async function exportMp4() {
       const on = (tr) => !p.tracks[tr].hide && p.clips.findLast((c) => c.tr === tr && V.bar >= c.at && V.bar < c.at + c.len)?.pat;
       V.beat = on('kit') || V.beat;
       V.pat =
+        SLOTS.map(on).find(Boolean) ||
         on('keys') ||
         on('gtr') ||
         on('line') ||
@@ -485,6 +489,7 @@ function hush() {
 async function hear(key, make) {
   const same = S.demo === key;
   hush();
+  keys.stop();
   if (same) return;
   if (player.playing) player.stop();
   S.keep = player.pos;
@@ -628,12 +633,14 @@ const sides = (el) => {
   const w = el('div', 'sides');
   for (const [k, l] of [
     ['clips', 'DJ clips'],
+    ['keys', 'Keyboards'],
     ['sounds', 'Sounds and effects'],
   ]) {
     const b = el('button', (S.side || 'sounds') === k ? 'on' : '', l);
     b.dataset.k = `side${k}`;
     b.onclick = () => {
       S.side = k;
+      keys.stop();
       $('#sounds').scrollTop = 0;
       list();
     };
@@ -736,6 +743,7 @@ function list() {
     keep = n.scrollTop,
     focus = document.activeElement?.dataset?.k;
   if (S.side === 'clips') return clipList(n);
+  if (S.side === 'keys') return keys.list(n);
   const el = (t, c, x) => {
     const e = document.createElement(t);
     if (c) e.className = c;
@@ -973,11 +981,16 @@ function list() {
       u.setAttribute('aria-label', `Use ${f.name}`);
       u.onclick = () => {
         mark();
-        const said = S.p.clips.filter((c) => c.shot),
-          at = S.p.tracks.shout;
-        S.p = fresh(f.id, S.p);
-        S.p.clips.push(...said); // his DJ clips stay when the feel changes
-        if (at) S.p.tracks.shout = at;
+        // DJ clips and keyboards stay when the feel changes
+        const own = ['shout', ...SLOTS],
+          was = S.p;
+        S.p = fresh(f.id, was);
+        for (const c of was.clips.filter((c) => c.shot || SLOTS.includes(c.tr))) {
+          S.p.clips.push(c);
+          if (c.pat) S.p.pats[c.pat] = was.pats[c.pat];
+        }
+        for (const k of own) if (was.tracks[k]) S.p.tracks[k] = was.tracks[k];
+        grow();
         S.sel = null;
         pickPats();
         player.pos = S.p.from;
@@ -1417,9 +1430,10 @@ const down = {
           mark();
           mine();
         }
-        if (end) n[1] = Math.max(0.0625, Math.round((o[1] + dx) * 16) / 16);
+        const by = Math.round(dx * 16) / 16; // by whole steps, so a note between steps keeps its place
+        if (end) n[1] = Math.max(0.03125, o[1] + by);
         else {
-          n[0] = clamp(Math.round((o[0] + dx) * 16) / 16, 0, P.len - 0.0625);
+          n[0] = clamp(o[0] + by, 0, P.len - 0.03125);
           n[2] = clamp(o[2] + dy, 12, 115);
         }
         dirty = true;
@@ -1613,11 +1627,31 @@ addEventListener('dragover', (e) => e.preventDefault());
 addEventListener('drop', (e) => {
   e.preventDefault();
   const f = e.dataTransfer.files[0],
-    a = shots.all.find((x) => x.id === e.dataTransfer.getData('text/x-clip'));
-  if (a && e.target === cv) putShot(a, Math.round(barAt(S, L, e.offsetX) * 4) / 4);
+    a = shots.all.find((x) => x.id === e.dataTransfer.getData('text/x-clip')),
+    k = e.dataTransfer.getData('text/x-keys'),
+    b = Math.round(barAt(S, L, e.offsetX) * 4) / 4;
+  if (k && e.target === cv) keys.put(...keys.find(k), b);
+  else if (a && e.target === cv) putShot(a, b);
   else if (f) addSong(f);
 });
 addEventListener('resize', size);
+const keys = keyPanel({
+  S,
+  mk,
+  sides,
+  mutate,
+  player: () => player,
+  grow,
+  size,
+  say,
+  silent,
+  newId,
+  cv,
+  pause: () => {
+    hush();
+    if (S.playing) play();
+  },
+});
 size();
 // the piano roll keeps up with the song: same track, whichever clip is playing, the page the playhead is on
 const follow = (S, b) => {
@@ -1674,6 +1708,7 @@ window.studio = {
   exportMp4,
   shots,
   loadShots,
+  keys,
   render: (o) => renderMix(o || S.p, S.song, player.A),
   get player() {
     return player;

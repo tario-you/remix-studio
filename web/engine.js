@@ -1,4 +1,5 @@
 // The sound: one graph for live play and for export, so the MP4 is what you hear.
+import { SLOTS, files, sound, voice } from './keys.js';
 export const SR = 44100,
   FPS = 30;
 export const TRACKS = [
@@ -29,6 +30,13 @@ export const TRACKS = [
   ['fx', 'Riser + hit', 'fx', '#58c4e8'],
   ['vinyl', 'Vinyl', 'tex', '#a39a8a'],
   ['shout', 'DJ clips', 'shot', '#ff6f9f'], // shouts and hooks from the clips folder, each played once
+  // keyboards from the Sounds panel. Which sound each plays is kept with the track, in p.tracks[id].inst
+  ...['#ffb84d', '#7fd1ff', '#c6e05a', '#d79bff', '#ff8f8f', '#5fe0b0', '#ffd9a0', '#9db2ff'].map((c, i) => [
+    SLOTS[i],
+    'Keyboard',
+    'notes',
+    c,
+  ]),
 ].map(([id, name, kind, color], i) => ({
   i,
   id,
@@ -39,6 +47,7 @@ export const TRACKS = [
   peak: id === 'harmony' || id === 'ghost' ? 'vocals' : id,
 }));
 export const T = Object.fromEntries(TRACKS.map((t) => [t.id, t]));
+export const called = (p, id) => (p.tracks[id].inst ? sound(p.tracks[id].inst).name : T[id].name);
 // which recorded instrument plays a track, and how fast a note lets go
 const PLAYS = {
   strings: ['strings', 0.11],
@@ -77,6 +86,7 @@ const PUMP = new Set([
   'pluck',
   'bells',
   'chops',
+  ...SLOTS,
 ]);
 export const db = (v) => 10 ** (v / 20);
 export const cut = (v) => 120 * (20000 / 120) ** v; // knob 0..1 -> Hz
@@ -250,10 +260,18 @@ export class Assets {
       .flatMap((k) => this.meta[PLAYS[k][0]].map((n) => PLAYS[k][0] + n[0]));
     if (!p.tracks.fx.hide) want.push(...p.clips.filter((c) => this.meta.fx[c.fx]).map((c) => c.fx));
     if (!p.tracks.shout?.hide) want.push(...p.clips.filter((c) => c.shot).map((c) => `shot/${c.shot}`));
+    for (const k of SLOTS)
+      if (p.tracks[k]?.inst && !p.tracks[k].hide) want.push(...files(sound(p.tracks[k].inst)).map((f) => `key/${f}`));
     await Promise.all(
       [...new Set(want)].map(async (n) => {
         if (this.smp[n]) return;
-        const r = await fetch(n.startsWith('shot/') ? `/songs/_clips/${n.slice(5)}.flac` : `/kit/${n}.flac`);
+        const r = await fetch(
+          n.startsWith('shot/')
+            ? `/songs/_clips/${n.slice(5)}.flac`
+            : n.startsWith('key/')
+              ? `/songs/_keys/${n.slice(4)}.flac`
+              : `/kit/${n}.flac`,
+        );
         if (!r.ok) throw new Error(`Could not read ${n}`);
         this.smp[n] = await new OfflineAudioContext(2, 1, SR).decodeAudioData(await r.arrayBuffer());
       }),
@@ -472,7 +490,27 @@ export class Graph {
     }
     this.pump.gain.setTargetAtTime(1, at, 0.02);
   }
-  note(tr, p, song, midi, t, d, v) {
+  note(tr, p, song, midi, t, d, v, prev) {
+    if (p.tracks[tr].inst) {
+      const by = p.key + (song.tune || 0),
+        n = voice(
+          this.ctx,
+          this.S[tr].in,
+          sound(p.tracks[tr].inst),
+          (f) => this.A.smp[`key/${f}`],
+          midi + by,
+          t,
+          d,
+          v,
+          prev == null ? null : prev + by,
+        );
+      n?.nodes.forEach((o, i) => {
+        const e = i ? { n: o } : { n: o, g: n.g };
+        this.live.add(e);
+        o.addEventListener('ended', () => this.live.delete(e), { once: true });
+      });
+      return;
+    }
     const c = this.ctx,
       f = 440 * 2 ** ((midi + p.key - 69 + (song.tune || 0)) / 12),
       out = this.S[tr].in,
@@ -760,7 +798,8 @@ export class Graph {
       const lo = Math.max(k.at, a),
         hi = Math.min(e, b);
       if (hi <= lo && !first) continue;
-      const base = k.at - (k.src || 0);
+      const base = k.at - (k.src || 0),
+        glides = p.tracks[k.tr].inst && sound(p.tracks[k.tr].inst).glide; // slides in from the note before
       for (let r = Math.floor((lo - base) / P.len) - 1; base + r * P.len < hi; r++) {
         const z = base + r * P.len;
         if (r < 0) continue;
@@ -793,6 +832,7 @@ export class Graph {
               v *
                 db(k.gain || 0) *
                 Math.min(1, k.fi > 0.01 ? (xs - k.at) / k.fi + 0.12 : 1, k.fo > 0.01 ? (k.at + k.len - xs) / k.fo : 1),
+              glides && P.notes.reduce((q, n) => (n[0] < nt - 1e-6 && (!q || n[0] > q[0]) ? n : q), null)?.[2],
             );
           }
       }
@@ -923,6 +963,7 @@ export class Player {
   async preview(p, tr, m) {
     if (this.playing) return;
     await this._ctx(this.silent);
+    await this.A.kitFiles(p); // a sound added a moment ago may not be read yet
     await this.ctx.resume();
     this.g.apply(p, this.song);
     this.g.note(tr, p, this.song, m, this.ctx.currentTime + 0.03, 0.5, 0.8);

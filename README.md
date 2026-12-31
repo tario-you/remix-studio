@@ -48,6 +48,7 @@ Then you change what you want and press **Export MP4**. The video is the studio 
 | Drag a sung note up or down | Change what the singer sings there. Right-click silences it |
 | Scroll over the piano roll | Move around. With Cmd or Ctrl, zoom |
 | **DJ clips** | Shouts, hooks, MC lines, DJ tags and one-shots. Play one, search the words in English or Chinese, then press Add or drag it onto the timeline |
+| **Keyboards** | Leads, plucks, pianos, bells, stabs and basses from DJ remixes, plus the riffs played on them. Try a sound with the mouse or the computer keys (A to P, Z and X change octave), then press Add or drag it onto the timeline and edit its notes |
 | Drag a clip, or its edge | Move it, or make it longer or shorter |
 | Shift-drag a clip | Copy it |
 | S | Split the selected clip at the playhead |
@@ -83,6 +84,50 @@ Put each clip in `songs/_clips/` as `<id>.flac`, and list it in `songs/_clips/so
 - `hunt.json` and `packs.json` in the same folder are read too, if you want to keep separate lists.
 
 New clips show up on an open page within 15 seconds.
+
+## Keyboards
+
+Each sound or riff goes on the timeline as notes, on a track of its own, moved to your song's key and speed. Up to eight keyboard tracks. Select one and press **Swap** on another sound to change what plays it.
+
+The synth patches in `web/patches.js` come with this repo. Each one copies a sound DJs use and links to it. Recorded sounds and riffs from songs belong to other people, so you add your own and they stay on your computer: put the notes in `songs/_keys/` as `<file>.flac` and list everything in `songs/_keys/keys.json`:
+
+```json
+{
+  "sounds": [
+    {
+      "id": "my-lead",
+      "name": "My lead",
+      "zh": "主音",
+      "kind": "lead",
+      "from": "Where it comes from",
+      "url": "https://...",
+      "how": "Sample",
+      "amp": [0.002, 0, 1, 0.05],
+      "zones": [["my-lead-60", 60, 0, 0.12, 0.38]]
+    }
+  ],
+  "riffs": [
+    {
+      "id": "my-riff",
+      "name": "Song name",
+      "from": "Artist at 1:30",
+      "url": "https://...",
+      "kind": "drop",
+      "sound": "my-lead",
+      "bpm": 128,
+      "home": 0,
+      "bars": 4,
+      "notes": [[0, 0.125, 72, 0.8]]
+    }
+  ]
+}
+```
+
+- A sound's `kind` is `lead`, `pluck`, `piano`, `organ`, `stab`, `bell`, `pad` or `bass`. A riff's is `drop`, `intro` or `fill`.
+- `zones` are the recorded notes: file, MIDI note, cents off, and where a held note loops, in seconds. Leave the loop out for a sound that dies away.
+- `amp` is attack, decay, sustain and release.
+- `home` is the riff's major key, 0 for C up to 11 for B. For a minor key, use the major key with the same notes.
+- `notes` are start and length in bars, MIDI note and loudness from 0 to 1.
 
 ## Remix with an AI agent
 

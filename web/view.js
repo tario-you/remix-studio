@@ -1,5 +1,6 @@
 // The whole studio is drawn here, once for the screen and once for the video.
-import { TRACKS, T, KIT, cut, barSec } from './engine.js';
+import { TRACKS, T, KIT, cut, barSec, called } from './engine.js';
+import { SLOTS } from './keys.js';
 const C = {
   bg: '#161b1f',
   panel: '#262e34',
@@ -292,7 +293,7 @@ function clip(c, S, L, k, hits) {
         ? { hit: 'Hit', impact: 'Hit', whoosh: 'Whoosh', sweep: 'Guzheng sweep', fall: 'Fall' }[k.fx] || 'Riser'
         : t.kind === 'audio' || t.kind === 'tex' || t.kind === 'shot'
           ? t.name
-          : `${t.name} · ${p.pats[k.pat]?.name || ''}${k.band != null && !k.real ? ' · your notes' : ''}`;
+          : `${called(p, t.id)} · ${p.pats[k.pat]?.name || ''}${k.band != null && !k.real ? ' · your notes' : ''}`;
     txt(c, nm, Math.max(X, L.gx) + 4, y + hd / 2 + 0.5, '#12171a', F(8.5, 650), 'left', W - 8);
   }
   c.strokeStyle = '#fff';
@@ -539,7 +540,7 @@ export function paint(c, S, L, hits) {
     c.fillRect(P.x, y, 4, L.rowH - 1);
     const tall = t && L.rowH >= 62, // room for its own controls
       ny = tall ? 14 : L.rowH / 2;
-    txt(c, t ? t.name : 'Filter sweep', P.x + 11, y + ny, m?.mute ? C.dim : C.text, F(11, 550), 'left', LW - 48);
+    txt(c, t ? called(p, t.id) : 'Filter sweep', P.x + 11, y + ny, m?.mute ? C.dim : C.text, F(11, 550), 'left', LW - 48);
     if (t) {
       const yy = y + ny;
       txt(c, 'S', P.x + LW - 27, yy, m.solo ? C.acc : '#5d6a73', F(10.5, 800), 'center');
@@ -689,6 +690,7 @@ export function paint(c, S, L, hits) {
     if (!V || r.w > 200) {
       const kinds = [
         'vocals',
+        ...SLOTS,
         'keys',
         'gtr',
         'oth',
@@ -709,7 +711,7 @@ export function paint(c, S, L, hits) {
         if (X > r.x + r.w - 60) break;
         const on = tr === k;
         c.fillStyle = on ? T[k].color : '#48545c';
-        const nm = k === 'chops' ? 'Chops' : k === 'saw' ? 'Saw' : T[k].name;
+        const nm = k === 'chops' ? 'Chops' : k === 'saw' ? 'Saw' : called(p, k);
         c.font = F(10, 600);
         const w = c.measureText(nm).width + 11;
         rr(c, X, r.y + 4, w, 16, 3);
@@ -842,7 +844,7 @@ export function paint(c, S, L, hits) {
       c.fill();
       c.fillStyle = t ? t.color : C.acc;
       c.fillRect(X + 1, top, sw - 2, 3);
-      txt(c, t ? t.name : 'Master', cx, top + 12, C.text, F(Math.min(9.5, sw / 4.1), 600), 'center', sw - 3);
+      txt(c, t ? called(p, t.id) : 'Master', cx, top + 12, C.text, F(Math.min(9.5, sw / 4.1), 600), 'center', sw - 3);
       let y = top + 24 + kr;
       if (t)
         for (const [k, v] of [

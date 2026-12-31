@@ -1,4 +1,5 @@
 import { linked, AS_NOTES } from './engine.js';
+import { SLOTS } from './keys.js';
 // Turns a prepared song into a layered, slowed project. build(song, vocalPeaks, plan?) -> project
 const seqId = () => {
   let n = 0;
@@ -424,6 +425,7 @@ export function build(song, pk, plan = autoPlan(song)) {
       fx: tr(-10, 0.25, 0, 0.9, 30, 0, true),
       vinyl: tr(0, 0, 0, 0.9, 60, 0, true),
       shout: tr(0, 0, 0, 1, 80, 0, true),
+      ...Object.fromEntries(SLOTS.map((k) => [k, tr(0, 0, 0, 1, 30, 0, true)])),
     },
     master: { vol: -2, room: 0.33, warm: 0.15, thin: 0, wobble: 0.12, echo: 0.67, grit: 0, crush: 0 },
   };
