@@ -64,6 +64,7 @@ def song(k, unit=None):
     else:
         out["from_"] = "Split from the song itself."
     out["from"] = out.pop("from_")
+    out["swap"] = os.path.exists(f"{S}{k}/voice/using")  # both voices are here, to change between
     json.dump(out, open(f"{S}{k}/stems.json.part", "w"), ensure_ascii=False)
     os.replace(f"{S}{k}/stems.json.part", f"{S}{k}/stems.json")
     return out
