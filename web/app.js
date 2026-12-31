@@ -616,6 +616,7 @@ const example = (row, fn) => async () => {
 // ---- DJ clips: the shouts and hooks in songs/_clips, one row each
 const KINDS = [
   ['', 'All'],
+  ['std', 'TikTok vocals'],
   ['film', 'Movie lines'],
   ['spoken', 'Spoken'],
   ['anime', 'Anime and games'],
@@ -646,8 +647,11 @@ const loadShots = async () => {
   ).flat();
   const have = new Set(),
     all = l.filter((a) => !have.has(a.id) && have.add(a.id));
-  if (JSON.stringify(all) === JSON.stringify(shots.all)) return;
-  shots.all = all;
+  const now = JSON.stringify(all);
+  if (now === shots.was) return;
+  shots.was = now;
+  // the lines TikTok and Douyin remixes keep using come first
+  shots.all = all.sort((a, b) => (b.kind === 'std') - (a.kind === 'std'));
   if (S.side === 'clips') list();
 };
 const sides = (el) => {
@@ -709,14 +713,21 @@ const putShot = (a, at) =>
     grow();
     size();
   });
+// Every word typed has to be in the clip, in any order and without its apostrophes. A clip's `find` holds how people hear it.
+const plain = (t) =>
+  t
+    .toLowerCase()
+    .replace(/['’]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
 const shotRows = () => {
   const w = $('#shots');
   if (!w) return;
-  const q = shots.q.toLowerCase().trim(),
-    l = shots.all.filter(
-      (a) =>
-        (!shots.kind || a.kind === shots.kind) && (!q || `${a.text} ${a.zh || ''} ${a.from || ''}`.toLowerCase().includes(q)),
-    );
+  const q = plain(shots.q).split(' '),
+    l = shots.all.filter((a) => {
+      const has = plain(`${a.text} ${a.zh || ''} ${a.from || ''} ${a.find || ''}`);
+      return (!shots.kind || a.kind === shots.kind) && q.every((x) => has.includes(x));
+    });
   w.replaceChildren(
     ...l.map((a) => {
       const on = shots.on === a.id,
