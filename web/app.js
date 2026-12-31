@@ -6,6 +6,7 @@ import { DJ, SOUNDS, MORE } from './sounds.js';
 import { SLOTS } from './keys.js';
 import { keyPanel } from './keypanel.js';
 import { beatPanel, OWN } from './beatpanel.js';
+import { stemPanel } from './stempanel.js';
 const $ = (s) => document.querySelector(s),
   cv = $('#c'),
   cx = cv.getContext('2d', { alpha: false }),
@@ -303,6 +304,7 @@ async function open(song) {
 }
 async function play() {
   keys.stop();
+  stems.stop();
   if (S.demo) return hush();
   if (S.tuning) {
     resume = resume == null ? player.pos : null; // starts, or doesn't, when the new pitch is ready
@@ -500,6 +502,7 @@ async function hear(key, make) {
   const same = S.demo === key;
   hush();
   keys.stop();
+  stems.stop();
   if (same) return;
   if (player.playing) player.stop();
   S.keep = player.pos;
@@ -645,6 +648,7 @@ const loadShots = async () => {
 const sides = (el) => {
   const w = el('div', 'sides');
   for (const [k, l] of [
+    ['stems', 'Stems'],
     ['clips', 'DJ clips'],
     ['keys', 'Keyboards'],
     ['beats', 'TikTok beats'],
@@ -655,6 +659,7 @@ const sides = (el) => {
     b.onclick = () => {
       S.side = k;
       keys.stop();
+      stems.stop();
       $('#sounds').scrollTop = 0;
       list();
     };
@@ -760,6 +765,7 @@ function list() {
   if (S.side === 'clips') return clipList(n);
   if (S.side === 'keys') return keys.list(n);
   if (S.side === 'beats') return beats.list(n);
+  if (S.side === 'stems') return stems.list(n);
   const el = (t, c, x) => {
     const e = document.createElement(t);
     if (c) e.className = c;
@@ -1649,6 +1655,21 @@ const keys = keyPanel({
   },
 });
 const beats = beatPanel({ S, mk, sides, mutate, hear, only, player: () => player, grow, size, newId });
+const stems = stemPanel({
+  S,
+  mk,
+  sides,
+  mutate,
+  id: () => id,
+  size,
+  silent,
+  say,
+  newId,
+  pause: () => {
+    hush();
+    if (S.playing) play();
+  },
+});
 size();
 // the piano roll keeps up with the song: same track, whichever clip is playing, the page the playhead is on
 const follow = (S, b) => {
