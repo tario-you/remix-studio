@@ -566,8 +566,9 @@ def again(m, h):
     e = np.cumsum(np.pad(x.astype("f8") ** 2, (1, 0)))
     e = np.sqrt(np.maximum(e[b - a :] - e[: a - b], 1e-4) * (e[b] - e[a]))
     c = abs(signal.fftconvolve(x, x[a:b][::-1], "valid")) / e
-    p = signal.find_peaks(np.pad(c, 1), height=max(0.3, 3 * np.percentile(c, 99.5)), distance=(b - a) // 2)[0] - 1
-    return [dict(kind="heard", a=int(t / HOP), b=int((t + b - a) / HOP)) for t in p]
+    p = signal.find_peaks(np.pad(c, 1), height=min(0.65, max(0.3, 3 * np.percentile(c, 99.5))), distance=(b - a) // 2)[0] - 1
+    runs = np.split(p, np.flatnonzero(np.diff(p) > 1.3 * m.bar * HOP) + 1)  # one in every bar or more is a part that plays on
+    return [dict(a=int(q[0] / HOP), b=int((q[-1] + b - a) / HOP)) for r in runs for q in ([r] if len(r) > 4 else [[t] for t in r])]
 
 
 def entries(m):
