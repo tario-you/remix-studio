@@ -382,7 +382,7 @@ export async function exportMp4() {
     for (let i = 0; i < n; i++) {
       V.bar = Math.min(p.end, p.from + Math.max(0, i / FPS - 0.02) / bs);
       const on = (tr) => !p.tracks[tr].hide && p.clips.findLast((c) => c.tr === tr && V.bar >= c.at && V.bar < c.at + c.len)?.pat;
-      V.beat = on('kit') || V.beat;
+      V.beat = on('tk') || on('kit') || V.beat;
       V.pat =
         SLOTS.map(on).find(Boolean) ||
         on('keys') ||
@@ -394,6 +394,8 @@ export async function exportMp4() {
         on('hold') ||
         on('strings') ||
         on('pad') ||
+        on('hichop') ||
+        on('bounce') ||
         V.pat;
       if (V.rollG) follow(V, V.bar);
       const kk = `${V.beat}|${V.pat}|${V.rv.x}`;

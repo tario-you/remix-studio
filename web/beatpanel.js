@@ -35,10 +35,13 @@ export function beatPanel({ S, mk, sides, mutate, hear, only, player, grow, size
   };
   const pat = (p, tr, name, x) => {
     const id = `${tr}-${newId()}`,
-      same = Object.entries(p.pats).filter(([k, v]) => v.tr === tr && v.kit && p.clips.some((c) => c.pat === k)).length;
+      used = Object.entries(p.pats).filter(([k, v]) => v.tr === tr && p.clips.some((c) => c.pat === k)),
+      taken = new Set(used.map(([, v]) => v.name));
+    let n = 1;
+    while (tr === 'tk' && taken.has(n > 1 ? `${name} ${n}` : name)) n++;
     for (const [k, v] of Object.entries(p.pats))
       if (OWN.includes(v.tr) && !p.clips.some((c) => c.pat === k)) delete p.pats[k]; // nothing plays it any more
-    p.pats[id] = { name: tr === 'tk' && same ? `${name} ${same + 1}` : name, tr, ...x };
+    p.pats[id] = { name: n > 1 ? `${name} ${n}` : name, tr, ...x };
     return id;
   };
   const show = (p, tr) => Object.assign(p.tracks[tr], { hide: false, mute: false });
