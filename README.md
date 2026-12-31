@@ -1,6 +1,6 @@
 # tiktok-dj-mix
 
-Make the DJ remixes you hear on TikTok and Douyin. Drop in a song and get a slowed 氛围感 version that starts on the best part, laid out like FL Studio, so you can see, hear and change every layer. Then drop in DJ shouts and export an MP4.
+Make the DJ remixes you hear on TikTok and Douyin. Drop in a song and get a slowed 氛围感 version that starts on the best part, laid out like FL Studio, so you can see, hear and change every layer. Then add voices, keyboards and beats, and export an MP4.
 
 ![The studio with a song loaded](docs/screenshot.png)
 
@@ -47,7 +47,7 @@ Then you change what you want and press **Export MP4**. The video is the studio 
 | Edit a note in a part | That section switches from the recording to a recorded piano, guitar, strings or bass playing your notes. **Real instruments** switches all of them |
 | Drag a sung note up or down | Change what the singer sings there. Right-click silences it |
 | Scroll over the piano roll | Move around. With Cmd or Ctrl, zoom |
-| **DJ clips** | Shouts, hooks, MC lines, DJ tags and one-shots. Play one, search the words in English or Chinese, then press Add or drag it onto the timeline |
+| **DJ clips** | Movie lines, spoken lines, anime voices and hooks. Play one, search the words in English or Chinese, then press Add or drag it onto the timeline |
 | **Keyboards** | Leads, plucks, pianos, bells, stabs and basses from DJ remixes, plus the riffs played on them. Try a sound with the mouse or the computer keys (A to P, Z and X change octave), then press Add or drag it onto the timeline and edit its notes |
 | **TikTok beats** | The soft beats of DJ love songs: kick, clap, hats, bouncy bass, risers and a high voice chop. Play one over your song, press Add or drag it onto the timeline, then click its steps in the channel rack or its notes in the piano roll |
 | **Pump**, with a beat on the timeline | How far the music dips under each kick |
@@ -62,25 +62,25 @@ Then you change what you want and press **Export MP4**. The video is the studio 
 
 ## DJ clips
 
-The voices DJs drop into a remix: "Everybody dance now", "Put your hands up", 喊麦 lines, name tags. No clips come with this repo, because the recordings belong to other people. You add your own, and they stay on your computer.
+The voices in TikTok and Douyin DJ versions: a movie line (我养你啊), a soft spoken message, an anime voice, a hook from another song. No clips come with this repo, because the recordings belong to other people. You add your own, and they stay on your computer.
 
 Put each clip in `songs/_clips/` as `<id>.flac`, and list it in `songs/_clips/songs.json`:
 
 ```json
 [
   {
-    "id": "hands-up",
-    "text": "Put your hands up",
-    "zh": "举起双手",
-    "kind": "hype",
-    "from": "Artist, Song, Year",
+    "id": "are-you-lost",
+    "text": "are you lost baby girl",
+    "zh": "你迷路了吗，宝贝",
+    "kind": "film",
+    "from": "Actor, Film, Year",
     "url": "https://...",
     "sec": 1.8
   }
 ]
 ```
 
-- `kind` is `hype`, `hook`, `mc`, `tag` or `shot`. Each has its own button on the page.
+- `kind` is `film`, `spoken`, `anime`, `hook`, `shot`, `hype`, `mc` or `tag`. Each kind you have gets its own button on the page.
 - `text`, `zh` and `from` are what the search looks through.
 - `sec` is the clip's length in seconds.
 - `hunt.json` and `packs.json` in the same folder are read too, if you want to keep separate lists.

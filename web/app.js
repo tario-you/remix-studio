@@ -97,7 +97,8 @@ const wants = (p) => {
     const r = recorded(c);
     if (r && !p.tracks[c.tr].hide) span(r.stem, S.song.t0 + r.src * sb, S.song.t0 + (r.src + c.len) * sb);
   }
-  if (S.song.chop && (!p.tracks.chops.hide || !p.tracks.hichop.hide)) span('vocals', S.song.chop.a, S.song.chop.a + S.song.chop.d);
+  if (S.song.chop && (!p.tracks.chops.hide || !p.tracks.hichop.hide))
+    span('vocals', S.song.chop.a, S.song.chop.a + S.song.chop.d);
   return `use=${[...use].sort()}&now=${[...on].sort()}`;
 };
 const asked = new Set();
@@ -601,11 +602,14 @@ const example = (row, fn) => async () => {
 // ---- DJ clips: the shouts and hooks in songs/_clips, one row each
 const KINDS = [
   ['', 'All'],
-  ['hype', 'Hype'],
+  ['film', 'Movie lines'],
+  ['spoken', 'Spoken'],
+  ['anime', 'Anime and games'],
   ['hook', 'Hooks'],
+  ['shot', 'One-shots'],
+  ['hype', 'Hype'],
   ['mc', 'MC 喊麦'],
   ['tag', 'Tags'],
-  ['shot', 'One-shots'],
 ];
 const shots = { all: [], q: '', kind: '', pad: null, on: null };
 const mk = (t, c, x) => {
@@ -618,7 +622,7 @@ const loadShots = async () => {
   // any list in the clips folder; one caught half written is picked up at the next look
   const l = (
     await Promise.all(
-      ['songs', 'hunt', 'packs'].map((f) =>
+      ['hunt', 'songs', 'packs'].map((f) =>
         fetch(`/songs/_clips/${f}.json`, { cache: 'no-store' })
           .then((r) => (r.ok ? r.json() : []))
           .catch(() => shots.all.filter((a) => a.list === f))
@@ -730,9 +734,10 @@ const clipList = (n) => {
   }
   n.children[0].replaceWith(sides(mk));
   n.children[2].replaceChildren(
-    ...KINDS.map(([k, l]) => {
+    ...KINDS.flatMap(([k, l]) => {
       const m = shots.all.filter((a) => !k || a.kind === k).length,
         b = mk('button', shots.kind === k ? 'on' : '', `${l} ${m}`);
+      if (!m && shots.kind !== k) return [];
       b.onclick = () => ((shots.kind = k), clipList(n));
       return b;
     }),
