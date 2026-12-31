@@ -1,6 +1,6 @@
 // The songs: what is hot, what he likes, and all that can be remixed. A list with covers, and beside it the song that is
 // picked: play it, remix it, hear its stems, read its lyrics. A DJ mix shows the songs it is made of.
-import { begins, best, clock, cover, layer, loop, madeOf, recording, stem, wave } from './stemview.js';
+import { begins, best, clock, cover, layer, loop, madeOf, recording, ringing, stem, wave } from './stemview.js';
 export function songLibrary({ mk, J, open, current, file, box, pause, silent, say }) {
   const S = {
     lists: [],
@@ -91,6 +91,7 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
       mix: d.mix, // seconds of the DJ's own file, where what plays is an original
       stems: best(d.real.map(own), cut),
       songs: d.songs.map((x) => ({ ...x, rows: x.stems.map((r) => ({ ...own(r), inner: true })) })),
+      little: d.little,
     };
     words[id] = l?.lines?.length ? l : null;
   };
@@ -186,7 +187,7 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
     go.dataset.k = 'go';
     go.onclick = () => remix(pick);
     t.append(mk('h1', '', a.title), mk('p', '', a.artist.replaceAll('/', ', ')));
-    if (a.mix) t.append(mk('p', 'tag', `DJ mix made of ${a.mix} ${a.mix === 1 ? 'song' : 'songs'}`));
+    if (a.mix) t.append(mk('p', 'tag', `DJ mix made of ${a.mix} ${a.mix === 1 ? 'song' : 'songs'}${d?.little.length ? ` and ${d.little.length} little bits` : ''}`));
     else if (a.near && !/^(the original song|DJ version)/.test(a.near)) t.append(mk('p', 'tag', `The original is ${a.near}`));
     t.append(go);
     top.append(play(pick, a.title, a.cover), t);
@@ -224,6 +225,9 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
             else hear(pick, r.part, begins(r));
           },
           hear: (s) => hear(pick, d.mix ? 'mix' : 'song', s),
+          little: d.little,
+          alone: (x) => (on?.id === pick && on.part === x.file ? quiet() : hear(pick, x.file)),
+          live: (x) => on?.id === pick && on.part === x.file,
         }),
       );
     else body.append(...d.stems.map((x) => one(x)));
@@ -247,6 +251,7 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
         const { mix, dur } = info[pick],
           t = w?.id === pick && on.part === (mix ? 'mix' : 'song') ? w.sec : null;
         h.style.left = t == null ? '-9px' : `${(t / (mix || dur)) * 100}%`;
+        ringing(side(), t);
       }
       const l = page === 'lyrics' && words[pick]?.lines;
       if (l) {
