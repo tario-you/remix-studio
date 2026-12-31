@@ -45,7 +45,7 @@ def lag(a, b):
     i = int(np.argmax(np.abs(c)))
     y0, y1, y2 = abs(c[i - 1]), abs(c[i]), abs(c[(i + 1) % N])
     d = 0.5 * (y0 - y2) / (y0 - 2 * y1 + y2 - 1e-20)
-    return (i if i < N // 2 else i - N) + float(d), float(c[i] / (np.sqrt((a @ a) * (b @ b)) + 1e-12))
+    return (i if i < len(b) else i - N) + float(d), float(c[i] / (np.sqrt((a @ a) * (b @ b)) + 1e-12))
 
 
 def whiten(x):
@@ -178,8 +178,8 @@ def hush(R, B, rho):
 
 
 def compare(a, b, sr):
-    """How well b, an instrumental, goes out of a, the original; b is on a's clock already. Returns the facts, and the moments
-    where nobody sings."""
+    """How well b, an instrumental, goes out of a, the original; b is on a's clock already. Returns the facts, the moments where
+    nobody sings, and the level of b in a from moment to moment."""
     A, B = stft(a, sr), stft(b, sr)
     low = np.ones(A.shape[2], bool)
     for turn in range(3):  # the tone from where nobody sings, and where nobody sings from what is left
@@ -187,7 +187,7 @@ def compare(a, b, sr):
         R = A - H * B
         low, sec = still(A, R)
         if sec < 2:
-            return dict(stem=False, why="lines up, but never cancels"), low
+            return dict(stem=False, why="lines up, but never cancels"), low, None
     B *= H
     g = ride(A, B, R)
     B *= g
@@ -198,10 +198,10 @@ def compare(a, b, sr):
     sung = (m(R) - m(A) > max(-9, left + 6)) & (m(A) > np.percentile(m(A), 90) - 20)
     how = dict(left_db=left, phase=phase(A, B, sung), still_sec=round(sec, 1), sung_sec=round(float(sung.sum() / BEAT), 1), pushed=round(float(np.median(g[sung])), 2) if sung.any() else 1.0)
     if sung.sum() < 0.08 * len(sung):
-        return how | dict(stem=False, why="the two are the same all through: it has the voice in it too" if left < -8 else "never cancels: another recording or a changed copy"), low
+        return how | dict(stem=False, why="the two are the same all through: it has the voice in it too" if left < -8 else "never cancels: another recording or a changed copy"), low, g
     if (how["phase"] or 0) > SPLIT:
-        return how | dict(stem=False, why="a splitter made this instrumental, so what is left is only the splitter's voice"), low
-    return how | verdict(left), low
+        return how | dict(stem=False, why="a splitter made this instrumental, so what is left is only the splitter's voice"), low, g
+    return how | verdict(left), low, g
 
 
 verdict = lambda left: dict(stem=True, why="cancels") if left <= FLOOR else dict(stem=False, why=f"the leftover is {left:.1f} dB where nobody sings, louder than {FLOOR}: not a stem")
@@ -214,7 +214,8 @@ def check(a, b, sr):
 
 
 def voice(orig, inst, out):
-    """Writes the voice at full quality, each side of the stereo on its own, 40 seconds at a time so that it stays small."""
+    """Writes the voice at full quality, 40 seconds at a time so that it stays small. The middle of the stereo and its sides are
+    taken apart: a karaoke copy may have its sides swapped, or none at all, and then the voice is taken from the middle alone."""
     import soundfile as sf
 
     l = line(load(orig, SR // 2, 1), load(inst, SR // 2, 1), SR // 2)
@@ -222,16 +223,17 @@ def voice(orig, inst, out):
         return dict(stem=False, why="does not line up: another recording")
     at, slope, how = l[0] * 2, l[1], l[2]
     a, b = load(orig, 16000, 1), load(inst, 16000, 1)
-    facts, low = compare(a, moved(b, l[0] * 32000 / SR, slope, len(a)), 16000)
+    facts, low, g = compare(a, moved(b, l[0] * 32000 / SR, slope, len(a)), 16000)
     how |= facts
     if not low.any() or "left_db" not in how:
         return how
-    a, b = load(orig), load(inst)
-    quiet = lambda t: low[np.minimum((t * 16000 / (4096 * 16000 // SR // 4)).astype(int), len(low) - 1)]
+    a, b = (load(f) @ np.array([[0.5, 0.5], [0.5, -0.5]], "f4") for f in (orig, inst))
+    beat = 16000 / (4096 * 16000 // SR // 4)
+    quiet = lambda t: low[np.minimum((t * beat).astype(int), len(low) - 1)]
+    level = lambda t: np.interp(t * beat, np.arange(len(g)), g).astype("f4")
     n, size, side = 4096, 40 * SR, 2 * SR
     x = np.zeros_like(a)
-    sums = {k: 0.0 for k in ("a", "left", "after")}
-    by = {}
+    parts = []
     for c in (0, 1):
 
         def blocks():
@@ -239,7 +241,8 @@ def voice(orig, inst, out):
                 s = max(0, t - side)
                 part = a[s : t + size + side, c : c + 1]
                 A, B = stft(part, SR), stft(moved(b[:, c : c + 1], at + (1 + slope) * s, slope, len(part)), SR)
-                yield t, s, A, B, quiet(s / SR + np.arange(A.shape[2]) / BEAT)
+                at_ = s / SR + np.arange(A.shape[2]) / BEAT
+                yield t, s, A, B * level(at_), quiet(at_)
 
         ab, aa, bb = np.zeros(n // 2 + 1, "c16"), np.zeros(n // 2 + 1), np.zeros(n // 2 + 1)
         for t, s, A, B, on in blocks():
@@ -254,22 +257,27 @@ def voice(orig, inst, out):
         rho = (p(left) / (p(hb) + 1e-20))[:, None, None].astype("f4")
         top = int(np.where((p(hb) > 0.03 * p(aa)) & (p(aa) > p(aa).max() * 1e-8))[0].max(initial=0)) + 1  # where the instrumental ends, an old mp3 at 16 kHz say, the voice does too
         k = band(30, 16000)
-        sums["a"] += aa[k].sum()
-        sums["left"] += left[k].sum()
-        for f, z in ((60, 1000), (1000, 4000), (4000, 8000), (8000, 16000)):
-            by[f] = by.get(f, 0) + np.array([left[band(f, z)].sum(), aa[band(f, z)].sum()])
+        after = 0.0
         for t, s, A, B, on in blocks():
             B *= H[:, None, None]
-            B *= ride(A, B, A - B)
             A -= B
             A *= hush(A, B, rho)
             A[top:] = 0
-            sums["after"] += (np.abs(A[k][:, :, on]) ** 2).sum() * size / (size + 2 * side)
+            after += (np.abs(A[k][:, :, on]) ** 2).sum() * size / (size + 2 * side)
             y = signal.istft(A[:, 0], SR, "hann", n, n - n // 4)[1][t - s : t - s + size]
             y = y[: len(a) - t]
             x[t : t + len(y), c] = y
-    d = lambda q, w: round(float(db(q / w)), 1)
-    how |= dict(left_db=d(sums["left"], sums["a"]), left_by_hz={str(f): round(d(*v)) for f, v in by.items()}, after_db=d(sums["after"], sums["a"]), reach_hz=int(round(top * BASE, -2)))
+        parts.append((left, aa, after, top))
+    d = lambda q, w: float(db(q.sum() / (w.sum() + 1e-12)))
+    (left, aa, after, top), side_ = parts
+    if d((left + side_[0])[k], (aa + side_[1])[k]) > max(d(left[k], aa[k]) + 2, -20):
+        how["middle_only"] = True
+        x[:, 1] = 0
+    else:
+        left, aa, after = left + side_[0], aa + side_[1], after + side_[2]
+    x = x @ np.array([[1, 1], [1, -1]], "f4")
+    bands = ((60, 1000), (1000, 4000), (4000, 8000), (8000, 16000))
+    how |= dict(left_db=round(d(left[k], aa[k]), 1), left_by_hz={str(f): round(d(left[band(f, z)], aa[band(f, z)])) for f, z in bands}, after_db=round(d(np.array(after), aa[k]), 1), reach_hz=int(round(top * BASE, -2)))
     if how["stem"]:
         how |= verdict(how["left_db"])
     sf.write(out, np.clip(x, -1, 32767 / 32768), SR, subtype="PCM_16")

@@ -1,16 +1,17 @@
 # /// script
 # requires-python = ">=3.12,<3.14"
-# dependencies = ["yt-dlp", "av", "zhconv"]
+# dependencies = ["yt-dlp[default]", "av", "zhconv"]
 # ///
 """a real song's name -> everything the open sites have that could be its original, its instrumental or a real stem.
 gather.py --title T --artist A [--sec LENGTH] [--mix OUR_COPY] --out DIR
-gather.py --library LIB [--ways N] [--wait SECONDS]  every song of LIB/origin.json, three at a time, as they are named
+gather.py --library LIB [--ways N] [--wait SECONDS] [--again]  every song of LIB/origin.json, three at a time, as they are
+named; --again also looks once more for those whose voice was not found yet
 gather.py --settle LIB  puts what stems.py has measured in its place, LIB/orig/KEY
 Only looks and downloads, so it is light. Each song goes to LIB/orig/.in/NAME with job.json, which says what each file claims to
 be; stems.py measures them, here or on another computer, and only then is anything believed. Only what a site gives away without
 a login is taken, and a site that asks for a rest gets one."""
 
-import argparse, json, os, re, shutil, sys, threading, time
+import argparse, filecmp, json, os, re, shutil, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlencode
 import zhconv
@@ -25,7 +26,7 @@ KEYS = r"降\s*[\d一二三四五六]|升\s*[\d一二三四五六]|[+-]\d\s*(key
 LIVE = r"歌切|切片|歌回|直播|翻唱|翻自|弹唱|cover"  # sung again by somebody else
 ONLY = r"only|(?<![a-z])stems?(?![a-z])|isolated|分轨|单轨|音轨|multitrack|干声"
 KINDS = (  # what a title says a file is, the first that fits
-    ("instrumental-with-backing-voices", r"和声伴奏|带和声|有和声|和声版伴奏|with backing"),
+    ("instrumental-with-backing-voices", r"(?<!无)和声伴奏|(?<!不)带和声|有和声|(?<!无)和声版伴奏|with backing"),
     ("instrumental", INST),
     ("backing-voices", r"和声|和音|backing vocals?|harmon(y|ies)"),
     ("drums", rf"^(?=.*({ONLY}))(?=.*(鼓|drums?))"),
@@ -52,7 +53,7 @@ class Rests:
     def tired(r, site, e):
         if re.search(r"\b(412|429)\b|not a bot", str(e)):
             with lock:
-                x = r.all() | {site: time.time() + 1200}
+                x = r.all() | {site: time.time() + 3600}
                 write(r.file, x)
             say(f"{site} asks for a rest")
 
@@ -94,7 +95,8 @@ class Song:
         # one thread a site, so that no site is asked two things at once
         asks = dict(
             NetEase=(s.netease, [bare, f"{T} 伴奏 {A}", f"{T} 伴奏"]),
-            YouTube=(f["youtube"], [bare, band_, sung, f"{A} {T} stems isolated drums bass"]),
+            # "Topic" brings what the labels put there themselves, instrumentals too
+            YouTube=(f["youtube"], [f"{bare} Topic", f"{A} {T} (Instrumental) Topic" if west else f"{A} {T} (伴奏) Topic", band_, bare, sung, f"{A} {T} stems isolated drums bass"]),
             Bilibili=(f["bilibili"], [f"{bare} 无损", f"{A} {T} 原版伴奏", f"{A} {T} 干声 分轨" if not west else sung]),
             SoundCloud=(f["soundcloud"], [bare, f"{A} {T} acapella" if west else band_]),
             Kugou=(s.kugou, [bare, f"{T} {A} 伴奏"]),
@@ -326,6 +328,8 @@ def place(d, out):
     os.makedirs(out, exist_ok=True)
     card, old, name = read(f"{d}/card.json"), read(f"{out}/card.json"), {}
     good = lambda c: (("split", "subtract", "acapella").index(c.get("voice", "split")), len([t for t in c.get("stems", []) if t["kind"] != "orig-as-first-listed"]), "rough" in c, bool(c.get("orig")))
+    card = {k: old[k] for k in ("mix_match", "same_recording", "mixes") if k in old} | card
+    card["seen"] += [t for t in old.get("seen", []) if "is resting" not in (t.get("why") or "") and t["url"] not in {x.get("url") for x in card["seen"] + card["stems"] + [card["orig"] or {}]}]
     if old.get("ready") and good(card) <= good(old):
         shutil.rmtree(d)
         write(f"{out}/card.json", old | dict(missed=card.get("missed", []), seen=card["seen"]))
@@ -333,8 +337,10 @@ def place(d, out):
     for t in [card["orig"] or {}] + card["stems"] + [card.get("rough", {})]:
         if t:
             stem, ext = os.path.splitext(t["file"])
-            free = next(x for x in [stem + ext] + [f"{stem}-{n}{ext}" for n in range(2, 99)] if not os.path.exists(f"{out}/{x}"))
-            os.replace(f"{d}/{t.pop('came')}", f"{out}/{free}")
+            came = f"{d}/{t.pop('came')}"
+            free = next(x for x in [stem + ext] + [f"{stem}-{n}{ext}" for n in range(2, 99)] if not os.path.exists(f"{out}/{x}") or filecmp.cmp(came, f"{out}/{x}", False))
+            if not os.path.exists(f"{out}/{free}"):
+                os.replace(came, f"{out}/{free}")
             name[t["file"]] = t["file"] = free
     for t in card["stems"] + [card.get("rough", {})]:
         if "made" in t:
@@ -363,7 +369,7 @@ def settle(L):
             write(f"{L}/orig/{where}/card.json", dict(title=r["title"], artist=r["artist"], same=w, voice=c["voice"], ready=True) | ({} if m is None else dict(mix_match=m, same_recording=m > 0.95)))
 
 
-def library(L, ways, wait):
+def library(L, ways, wait, again=False):
     end, taken, mine = time.time() + wait, {}, threading.Lock()
     rests.file = f"{L}/src/rests.json"
     inbox = lambda where: f"{L}/orig/.in/" + where.replace("/", "-")
@@ -380,7 +386,7 @@ def library(L, ways, wait):
             return where, key, r
         for where, key, r in l:  # then those that a site still owes an answer, once it has had its rest
             c = read(f"{L}/orig/{where}/card.json")
-            if where not in taken and c.get("ready") and c.get("voice") == "split" and "same" not in c and owed(c) and all(map(rests.over, owed(c))) and not os.path.exists(inbox(where)):
+            if where not in taken and c.get("ready") and c.get("voice") == "split" and "same" not in c and (again or owed(c) and all(map(rests.over, owed(c)))) and not os.path.exists(inbox(where)):
                 taken[where] = song(r)
                 return where, key, r
 
@@ -415,9 +421,10 @@ if __name__ == "__main__":
         ap.add_argument(f"--{k}", default="")
     for k in ("sec", "wait", "ways"):
         ap.add_argument(f"--{k}", type=float, default=0)
+    ap.add_argument("--again", action="store_true")
     p = ap.parse_args()
     if p.library:
-        library(os.path.abspath(p.library), p.ways, p.wait)
+        library(os.path.abspath(p.library), p.ways, p.wait, p.again)
     elif p.settle:
         settle(os.path.abspath(p.settle))
     elif p.title and p.out:
