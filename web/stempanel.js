@@ -20,6 +20,34 @@ const wav = (b) => {
   h.setUint32(40, b.byteLength, true);
   return new Blob([h, b], { type: 'audio/wav' });
 };
+export const stemName = (s) => NAMES[s] || T[s].name.replace(' (real)', '');
+// the shape of a stem, and how far it has played (now: 0 to 1, or -1)
+export function wave(cv, x, now) {
+  const w = (cv.width = Math.max(1, cv.clientWidth * devicePixelRatio)),
+    h = (cv.height = 34 * devicePixelRatio),
+    g = cv.getContext('2d'),
+    step = 3 * devicePixelRatio,
+    p = x.peaks || [],
+    top = (x.top ||= Math.max(
+      8,
+      p.reduce((a, b) => Math.max(a, b), 0),
+    ));
+  for (let i = 0; i * step < w; i++) {
+    const a = Math.floor(((i * step) / w) * p.length),
+      z = Math.max(a + 1, Math.floor((((i + 1) * step) / w) * p.length));
+    let m = 0;
+    for (let k = a; k < z; k++) m = Math.max(m, p[k] || 0);
+    const y = Math.max(devicePixelRatio, (m / top) * h);
+    g.globalAlpha = (i * step) / w <= now ? 1 : 0.55;
+    g.fillStyle = x.color;
+    g.fillRect(i * step, (h - y) / 2, step - devicePixelRatio, y);
+  }
+  if (now >= 0) {
+    g.globalAlpha = 1;
+    g.fillStyle = '#ff9d3c';
+    g.fillRect(now * w, 0, 2 * devicePixelRatio, h);
+  }
+}
 export function stemPanel({ revoice, S, mk, sides, mutate, id, pause, size, silent, say, newId }) {
   let on = null, // { key, pad, at0, url } the one that is playing
     info = {},
@@ -83,40 +111,14 @@ export function stemPanel({ revoice, S, mk, sides, mutate, id, pause, size, sile
         stem: s,
         pcm: true,
         file: `${s}.pcm`,
-        name: NAMES[s] || T[s].name.replace(' (real)', ''),
+        name: stemName(s),
         color: T[s].color,
         dur: S.song.dur,
         peaks: S.peaks.subarray(i * n, (i + 1) * n),
       }));
     return { real, cut };
   };
-  const draw = (cv, x) => {
-    const w = (cv.width = Math.max(1, cv.clientWidth * devicePixelRatio)),
-      h = (cv.height = 34 * devicePixelRatio),
-      g = cv.getContext('2d'),
-      step = 3 * devicePixelRatio,
-      p = x.peaks || [],
-      top = (x.top ||= Math.max(
-        8,
-        p.reduce((a, b) => Math.max(a, b), 0),
-      )),
-      now = on?.key === x.key ? at() / x.dur : -1;
-    for (let i = 0; i * step < w; i++) {
-      const a = Math.floor(((i * step) / w) * p.length),
-        z = Math.max(a + 1, Math.floor((((i + 1) * step) / w) * p.length));
-      let m = 0;
-      for (let k = a; k < z; k++) m = Math.max(m, p[k] || 0);
-      const y = Math.max(devicePixelRatio, (m / top) * h);
-      g.globalAlpha = (i * step) / w <= now ? 1 : 0.55;
-      g.fillStyle = x.color;
-      g.fillRect(i * step, (h - y) / 2, step - devicePixelRatio, y);
-    }
-    if (now >= 0) {
-      g.globalAlpha = 1;
-      g.fillStyle = '#ff9d3c';
-      g.fillRect(now * w, 0, 2 * devicePixelRatio, h);
-    }
-  };
+  const draw = (cv, x) => wave(cv, x, on?.key === x.key ? at() / x.dur : -1);
   // a part drawn as notes still plays the stem itself, until a note in it is changed: then it counts as in the remix too
   const lane = (s) => {
       const k = AS_NOTES[s];
