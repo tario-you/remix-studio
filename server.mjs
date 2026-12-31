@@ -307,6 +307,7 @@ function preview(q, r, id, u) {
       Math.min(u.searchParams.has('at') ? +u.searchParams.get('at') || 0 : inner ? 0 : start, (own?.sec ?? 1e9) - 0.5),
     ),
     to = +u.searchParams.get('to') || 0, // only this far: a bit that is played round and round
+    whole = to > at && to - at <= 20, // a short one is loaded whole, to repeat without a gap; a long one streams
     use = part === 'song' ? stems : stems.filter((s) => s === part);
   if (!own && !use.length) throw new Error('No such stem');
   const from = (f) => ['-ss', at.toFixed(3), ...(to > at ? ['-t', (to - at).toFixed(3)] : []), '-i', f],
@@ -317,11 +318,11 @@ function preview(q, r, id, u) {
           return fs.existsSync(f) ? ['-f', 's16le', '-ar', '44100', '-ac', '2', ...from(f)] : from(path.join(d, `${s}.flac`));
         }),
     mix = use.length > 1 ? ['-filter_complex', `amix=inputs=${use.length}:normalize=0`] : ['-map', '0:a:0'],
-    out = to > at ? ['-c:a', 'pcm_s16le', '-f', 'wav', '-'] : ['-c:a', 'libmp3lame', '-b:a', '192k', '-f', 'mp3', '-'],
+    out = whole ? ['-c:a', 'pcm_s16le', '-f', 'wav', '-'] : ['-c:a', 'libmp3lame', '-b:a', '192k', '-f', 'mp3', '-'],
     p = spawn('ffmpeg', ['-v', 'error', '-nostdin', ...ins, ...mix, ...out], { stdio: ['ignore', 'pipe', 'inherit'] });
   p.on('error', () => r.destroy());
   r.on('close', () => p.kill('SIGKILL')); // stopped, or another one was pressed
-  r.writeHead(200, { 'content-type': to > at ? 'audio/wav' : 'audio/mpeg', 'cache-control': 'no-store' });
+  r.writeHead(200, { 'content-type': whole ? 'audio/wav' : 'audio/mpeg', 'cache-control': 'no-store' });
   p.stdout.pipe(r);
 }
 // Songs split on another machine arrive packed, at a third of the size, and are unpacked the first time they are opened.

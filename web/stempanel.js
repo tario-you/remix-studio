@@ -63,12 +63,13 @@ export function stemPanel({ revoice, S, mk, sides, mutate, id, pause, size, sile
         ? loop(
             `/api/songs/${id()}/preview?part=${encodeURIComponent(x.file)}&at=${bit.from.toFixed(3)}&to=${bit.to.toFixed(3)}`,
             silent,
+            bit.to - bit.from,
           )
         : new Audio(src);
       pad.volume = silent ? 0 : 1;
       if (!x.pcm && !bit) pad.currentTime = a;
       on = { key: x.key, pad, url, at0: bit ? bit.from : x.pcm ? a : 0 };
-      pad.onended = () => on?.pad === pad && (stop(), rows());
+      if (!bit) pad.onended = () => on?.pad === pad && (stop(), rows());
       await pad.play();
     } catch (e) {
       if (me !== ask) return;
