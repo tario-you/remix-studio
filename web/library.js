@@ -338,9 +338,10 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
         return `${a.title} ${a.artist} ${x.album || ''} ${a.near || ''}`.toLowerCase().includes(q);
       },
       f = l.filter((x) => !q || sung[x.key] || hit(x)),
-      // what no site has goes to the end
-      lost = (x) => !!S.jobs[x.key]?.error && !S.have.includes(x.key) && !isReady(x.key);
-    f.sort((a, b) => lost(a) - lost(b));
+      // the most stems first, but a top ten keeps its own order; what no site has goes to the end
+      lost = (x) => !!S.jobs[x.key]?.error && !S.have.includes(x.key) && !isReady(x.key),
+      stems = (x) => (x.rank ? 0 : isReady(x.key)?.stems || 0);
+    f.sort((a, b) => lost(a) - lost(b) || stems(b) - stems(a));
     w.replaceChildren(...f.map(row), ...(f.length ? [] : [mk('p', 'lead', q ? 'Nothing matches.' : 'No songs yet.')]));
     if (focus) w.querySelector(`[data-k="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
   };

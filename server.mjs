@@ -164,7 +164,13 @@ const LIB = path.join(SONGS, '_library'),
       .filter((s) => fs.existsSync(path.join(SONGS, s, 'song.json')))
       .map((s) => {
         const x = read(path.join(SONGS, s, 'song.json'), {});
-        return { id: s, title: x.title, start: best(x), sung: fs.existsSync(path.join(SONGS, s, 'lyrics.json')) };
+        return {
+          id: s,
+          title: x.title,
+          start: best(x),
+          sung: fs.existsSync(path.join(SONGS, s, 'lyrics.json')),
+          stems: x.stems?.length || 0,
+        };
       }),
   MISSING = path.join(LIB, 'missing.json'),
   keep = () => {
@@ -470,10 +476,20 @@ const still = (f, no, take = (x) => x) => {
 };
 const covers = () => still(path.join(LIB, 'covers.json'), { songs: {}, inside: {} });
 const coverOf = (c) => (c ? `/songs/_library/covers/${c.file}` : undefined);
-const inIt = (id) => still(path.join(SONGS, id, 'stems.json'), 0, (d) => d.songs?.length || 0);
+// how many songs a mix is made of, and how many stems there are to hear beside the split layers: those of the songs in it,
+// and the real recordings, where a real voice stands in for the split one
+const inIt = (id) =>
+  still(path.join(SONGS, id, 'stems.json'), { mix: 0, more: 0 }, ({ songs = [], real = [] }) => ({
+    mix: songs.length,
+    more:
+      songs.reduce((n, x) => n + x.stems.length, 0) + real.length - (real.some((x) => x.voice && x.name === 'Voice') ? 1 : 0),
+  }));
 const library = () => ({
   lists: lists(),
-  ready: ready().map((s) => ({ ...s, mix: inIt(s.id) })),
+  ready: ready().map((s) => {
+    const { mix, more } = inIt(s.id);
+    return { ...s, mix, stems: s.stems + more };
+  }),
   covers: Object.fromEntries(Object.entries(covers().songs).map(([k, c]) => [k, coverOf(c)])),
   ...found(),
   jobs: {
