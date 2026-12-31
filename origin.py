@@ -64,6 +64,16 @@ def names_in(title):
     return out
 
 
+
+
+def joined(title):
+    """The songs a title joins with an x or a plus: 幻昼X海誓山盟, 虚拟＋鲸落."""
+    t = re.sub(r"[(（\[【].*", "", low(title)).strip()
+    l = [x.strip() for x in re.split(r"\s*[+＋]\s*|(?<=[\u4e00-\u9fff])\s*x\s*(?=[\u4e00-\u9fff])", t)]
+    l = l if len(l) > 1 else x if len(x := re.sub(OUT, " ", t).split()) > 2 and all(re.fullmatch(r"[\u4e00-\u9fff]{2,6}", y) for y in x) and len({y[0] for y in x}) > 1 else []
+    return [x for x in l if re.search(r"[^\W\d]{2}", x)]
+
+
 core = lambda t: flat((names_in(t) or [t])[0])
 who = lambda s: [flat(x) for x in re.split(r"[&/,、\n+]|\bft\.?|\bfeat\.?|\band\b|\(|\)|（|）", low(s)) if flat(x)]
 same_who = lambda x, y: any(p == q or (min(len(p), len(q)) > 1 and (p in q or q in p)) for p in who(x) for q in who(y))
@@ -509,6 +519,8 @@ def lines(heard, n=4):
 def find(heard, marks, title, artist, sec):
     """The best song for what is heard: (candidate, share of the words, every candidate of the same song)."""
     text, got, jobs = "\n".join(heard), {}, []
+    # a song not named as an edit is first of all itself
+    its = lambda c: not re.search(EDITED, low(title + " " + artist)) and same_who(c["artist"], artist) and core(c["title"]) == core(title)
     from_sound = [m["title"] for m in marks if m["n"] >= 2][:3]
     names = list(dict.fromkeys(n for t in [title] + from_sound for n in names_in(t)))[:6]
     western = not re.search(r"[\u4e00-\u9fff]", title + text)
@@ -553,13 +565,13 @@ def find(heard, marks, title, artist, sec):
         l = [c for c in look if core(c["title"]) in named or named_after(title, c["lyric"])]
         if not l:
             return None, 0, []
-        top, most = max(l, key=lambda c: (named_after(title, c["lyric"]), core(c["title"]) == core(title), trust(c))), 0
+        top, most = max(l, key=lambda c: (its(c), named_after(title, c["lyric"]), core(c["title"]) == core(title), trust(c))), 0
     # the same song by everyone who sang it: the same words, whatever the name
     if text and most < 0.12:
         l = [c for c in look if core(c["title"]) in named or named_after(title, c["lyric"])]
         if not l:
             return None, most, []
-        top = max(l, key=lambda c: (named_after(title, c["lyric"]), core(c["title"]) in {core(t) for t in from_sound}, trust(c)))
+        top = max(l, key=lambda c: (its(c), named_after(title, c["lyric"]), core(c["title"]) in {core(t) for t in from_sound}, trust(c)))
     n = (names_in(top["title"]) or [top["title"]])[0]
     for j in [many.submit(netease, n), many.submit(kugou, n), many.submit(netease, n + " 原唱"), many.submit(kugou, n + " 原唱")]:
         add(j.result())
@@ -633,7 +645,7 @@ def origin(title, artist, sec=0, file="", voice="", key="", card=""):
     if file and not pieces and (out["ways"] < 2 or not any(h.startswith("sound") for h in out["how"])) and not out.get("same"):
         pieces = transcribe(voice or file, key, 3 if own else 6)
         out, best, kin = look()
-    out["parts"] = parts(out, best, kin, hits, pieces, timed, artist, card)
+    out["parts"] = parts(out, best, kin, hits, pieces, timed, artist, card, title)
     if file:
         same_recording(out, best, kin, marks, file, key)
     return out
@@ -649,7 +661,7 @@ def layered(hits):
     return sorted(got.values(), key=lambda g: -g["n"])
 
 
-def parts(out, best, kin, hits, pieces, timed, artist, card):
+def parts(out, best, kin, hits, pieces, timed, artist, card, title):
     """Every original heard in the mix, with where: the main song, and each other one the layers or the words give away."""
     main = out if out["ways"] else None
     lyric = sheet(best) if best else ""
@@ -659,6 +671,8 @@ def parts(out, best, kin, hits, pieces, timed, artist, card):
     for (t, w), n in many_.most_common():
         mine = [h for h in hits if (h[3], h[4]) == (t, w)]
         m = dict(title=t, artist=w)
+        if core(t) == core(title) and same_who(w, artist):  # the mix itself, under its own name
+            continue
         if main and fits(m, kin, lyric):
             at += mine
             continue
@@ -740,6 +754,13 @@ def parts(out, best, kin, hits, pieces, timed, artist, card):
                 old["sure"] = max(old["sure"], 0.95)
             else:
                 got.append(dict(title=b2["title"], artist=b2["artist"].replace("、", "/"), sec=b2["sec"], role="voice", **{"from": run[0][0] and round(run[0][0]), "to": end and round(end)}, line=line, how=[why], sure=0.8))
+    for n in joined(title):  # the title names the songs it joins: where nothing was heard of one, it is a lead
+        if not any(core(n) == core(x["title"]) or core(n) in core(x["title"]) for x in got):
+            r, b2, k2 = judge(n, "", 0, [], [], "", [])
+            if not b2 or not b2["first"] or core(b2["title"]) != core(n) or re.search(EDITED + "|phonk", low(b2["title"])):
+                got.append(dict(title=n, artist=None, sec=None, role="voice", **{"from": None, "to": None}, how=["the mix's own title names it; whose song it is was not found"], sure=0.3))
+            else:
+                got.append(dict(title=b2["title"], artist=b2["artist"].replace("、", "/"), sec=b2["sec"], role="voice", **{"from": None, "to": None}, how=["the mix's own title names it", "first recording: a catalog says so"], sure=0.5))
     for x in got:
         if x["sure"] < 0.75:
             x["uncertain"] = True
@@ -890,6 +911,10 @@ def judge(title, artist, sec, marks, heard, own, by):
     out["sure"] = round((0.3, 0.8, 0.95, 0.98, 0.99)[min(ways, 4)] * (1 if first else 0.8), 2)
     if same_who(best["artist"], artist) and core(best["title"]) == core(title):
         out["same"] = True
+        if not edited and (l := sorted({c["at"] for c in kin if c["first"] and same_who(c["artist"], artist) and core(c["title"]) == core(title) and (not sec or abs(c["sec"] - sec) <= 3)})):
+            ways += 1
+            how.append(f"catalog: {' and '.join(l)} list this very song, singer and length as an original")
+            out["ways"], out["sure"] = ways, round((0.3, 0.8, 0.95, 0.98, 0.99)[min(ways, 4)], 2)
         if edited and not best["first"]:  # the search came back to the edit itself, which is no original
             ways = 0
     out["ids"] = {c["at"]: c["id"] for c in reversed(kin) if same_who(c["artist"], best["artist"]) and abs(c["sec"] - best["sec"]) <= 3 and c["at"] != "lrclib"}
@@ -900,7 +925,7 @@ def judge(title, artist, sec, marks, heard, own, by):
     if others:
         out["others"] = list(others.values())[:3]
     if not ways:  # a name alone proves nothing: it is only a place to look
-        own_name = not out.get("same") and core(best["title"]) == core(title) and (len(tokens(core(title))) >= 3 or len(core(title)) >= 9)
+        own_name = edited and core(best["title"]) == core(title) and (len(tokens(core(title))) >= 3 or len(core(title)) >= 9)
         maybe = {k: out[k] for k in ("title", "artist", "sec")} if own_name or (lined and not out.get("same")) else None
         return dict(error="Not proven", **({"maybe": maybe, "sure": 0.5 if lined else 0.3} if maybe else {"sure": 0}), ways=0, how=how, heard=" ".join(heard)[:200]), best, kin
     return out, best, kin
