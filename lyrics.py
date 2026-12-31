@@ -239,7 +239,8 @@ def song(key, heard, sheets, index):
     end = max(p["b"] for p in heard)
     # the songs known to be in a medley, each in its own stretch: its lines where they were laid by hand, else a few words are enough
     own = []
-    for x in read(f"{S}{key}/stems.json", {}).get("songs", []):
+    mix = read(f"{S}{key}/stems.json", {})
+    for x in mix.get("songs", []) if (mix.get("from") or "").startswith("Split from the DJ mix") else []:  # else its main song's original is what plays
         if x.get("lines"):
             own.append(dict(title=x["title"], artist=x["artist"]))
             for l in x["lines"]:
