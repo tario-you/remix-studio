@@ -4,7 +4,7 @@
 # ///
 """a DJ mix, remix, sped-up or renamed clip -> the original song it was made from.
 origin.py --title T --artist A [--file AUDIO] [--voice SPLIT_VOICE] [--sec N]
-The last line printed is JSON: {"title","artist","sec","line","how":[...],"sure":0-1,"ways":0-7,"proof":[...], "parts":[...], "same_recording"} or {"error"}.
+The last line printed is JSON: {"title","artist","sec","line","how":[...],"sure":0-1,"ways":0-7,"proof":[...], "first_known":true|false, "parts":[...], "same_recording"} or {"error"}.
 "parts" is every original heard in the mix, with its role and from and to in seconds: a mix can be made of several.
 origin.py --library SONGS_DIR [--only KEY ...]  names a whole library into SONGS_DIR/_library/origin.json, a song at a time.
 
@@ -427,8 +427,10 @@ def videos(title):
         got = [json.loads('"' + x + '"') for x in re.findall(r'"videoRenderer":\{.*?"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"', h)]
         return got if "ytInitialData" in h else None
 
-    want = " ".join(tokens(line))
-    return [t for t in kept(f"yt:{line}", make) or [] if f" {want} " in f" {' '.join(tokens(t))} "] if line else []
+    want = tokens(line)
+    # 不想删去又不敢想 is 不舍删去又不敢想 to others: one sound of eight may differ
+    has = lambda t: f" {' '.join(want)} " in f" {' '.join(tokens(t))} " or (len(want) >= 8 and len(tokens(t)) >= 8 and float(runs(spelled(line), pile([t]))[0]) >= 1.15 * len(want))
+    return [t for t in kept(f"yt:{line}", make) or [] if has(t)] if line else []
 
 
 def shown_in(films, c, title, artist):
@@ -1229,7 +1231,8 @@ def judge(title, artist, sec, marks, heard, own, by, shop="QQ Music", people=(),
         first.append("a cover's credit")
     how.append(("first recording: " + " and ".join(first) + " say so") if first else "first recording: no catalog says whose it is")
     out = dict(title=re.sub(r"\s+", " ", best["title"]).strip(), artist=best["artist"].replace("、", "/"), sec=best["sec"], line=line, how=how)
-    count = lambda known: out.update(proof=(l := list(dict.fromkeys(proof))), ways=len(l), sure=sure_of(len(l), known))
+    # the ways prove the song; who sang it first is a second question, and "first_known" says whether a catalog answers it
+    count = lambda known: out.update(proof=(l := list(dict.fromkeys(proof))), ways=len(l), sure=sure_of(len(l), known), first_known=bool(known))
     count(first)
     if best.get("again"):  # its words are the clip's own, written down by a machine for both
         proof = [p for p in proof if p not in ("page", "name", "writer")]
