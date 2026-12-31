@@ -149,8 +149,9 @@ export function madeOf(mk, s) {
     lanes = [],
     strip = mk('div', 'strip');
   s.songs.forEach((x, i) =>
-    (x.at || []).forEach(([a, b]) => {
-      let n = lanes.findIndex((end) => end <= a + 0.3);
+    (x.at || []).forEach(([a, end]) => {
+      const b = Math.min(end, s.dur); // its seconds are rounded, and may reach past the end
+      let n = lanes.findIndex((z) => z <= a + 0.3);
       if (n < 0) n = lanes.push(0) - 1;
       lanes[n] = b;
       const p = mk('button', 'seg', (b - a) / s.dur > 0.13 ? x.title : '');

@@ -7,7 +7,10 @@ Lays the mix's voice over the original's at every speed and pitch, and follows t
 which second of the original is heard now, with a price on every jump, so a loop comes out as the same piece again and again. The
 speed whose path holds best wins. What is found waits in DIR; the same with --put puts it in songs/_library/orig/KEY/songs.json
 as "bits": [{from, to (seconds of the original), speed, pitch (the mix against the original), at: [[a, b] ...] (seconds of the
-mix), part, t (what is sung), sure}], which real.py passes on to the page."""
+mix), part, t (what is sung), sure}], which real.py passes on to the page.
+--gaps afterwards: names come from voices, so a song that plays on without its singer is missing there. Every stretch of the mix
+that no song is marked in is laid over each song of the mix at the speed and pitch its pieces were found at; where the recording
+holds as it does in its known part, "at" grows to it."""
 
 import json, os, subprocess, sys
 import numpy as np
@@ -17,6 +20,7 @@ O = S + "_library/orig/"
 SR, HOP, WIN, PER, BINS = 16000, 320, 2048, 24, 120  # a row every 20 ms, 24 bins an octave, five octaves up from 110 Hz
 FPS = SR / HOP
 HOLDS = {"voice": 0.12, "music": 0.3}  # the best of 28 wrong songs held at 0.084; a tune repeats itself, so it has to hold better
+GOES_ON = 0.1  # at a speed and pitch already proven; wrong songs reach 0.09 there
 
 
 def sound(f, a=0, b=None):
@@ -304,6 +308,57 @@ def mixfiles(k, T):
     return v, m
 
 
+def hold(m, ml, o, ol, speed, half):
+    """how well a recording holds at a known speed and pitch, and the stretches of the mix it is in"""
+    path, fit, gain = follow(m, ml, o, ol, speed, half)
+    return gain / max(50, (ml > 0.12).sum()), pieces(path, fit, ml, speed, 0)
+
+
+def gaps(k, T):
+    """songs of the mix that go on where nothing is marked"""
+    f = f"{O}{k}/songs.json"
+    J, st = read(f), read(f"{S}{k}/stems.json", {})
+    v, m = mixfiles(k, T)
+    long = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", v], capture_output=True, text=True).stdout)
+    holes, p = [], 0
+    for a, b in sorted(a for x in J for a in x["at"]) + [(long, long)]:
+        if a - p >= 3:
+            holes.append((p, a))
+        p = max(p, b)
+    fit = {}  # (stretch, part) -> the song that holds best there
+    for x in st["songs"] if holes else []:
+        y = next((y for y in J if y["title"] == x["title"] and y.get("bits")), None)
+        F = {("voice" if s["voice"] else "music"): f"{S}{k}/{s['file']}" for s in reversed(x["stems"]) if s["voice"] or s["name"] in ("Music", "Instrumental")}
+        for part, src in (("voice", v), ("music", m)) if y else ():
+            if part not in F:
+                continue
+            how = y["bits"][0]["speed"], round(y["bits"][0]["pitch"] * 2)
+            o = look(sound(F[part]))
+            a, b = max(y["at"], key=lambda a: a[1] - a[0])
+            known = hold(*look(sound(src, a, min(b, a + 30))), *o, *how)[0]
+            for a, b in holes:
+                q, P = hold(*look(sound(src, a, b)), *o, *how)
+                P = [p for p in P if p[1] - p[0] > 1.5]
+                if P and q >= max(GOES_ON, 0.6 * known, fit.get((a, part), [0])[0]):
+                    lo, hi = a + P[0][0], a + P[-1][1]
+                    fit[a, part] = q, x["title"], [a if lo - a < 2 else round(lo, 1), b if b - hi < 2 else round(hi, 1)], known
+    new = {}
+    for (_, part), (q, title, at, known) in sorted(fit.items()):
+        new.setdefault(title, []).append(at)
+        print(f"{k} | {title} | {part} goes on {at[0]:.0f}-{at[1]:.0f}: holds {q:.3f}, {known:.3f} in its known part", flush=True)
+    for y in J:
+        at = []
+        for a, b in sorted(y["at"] + new.get(y["title"], [])):
+            if at and a <= at[-1][1] + 0.5:
+                at[-1][1] = max(at[-1][1], b)
+            else:
+                at.append([a, b])
+        y["at"] = at
+    if new:
+        json.dump(J, open(f + ".part", "w"), ensure_ascii=False, indent=1)
+        os.replace(f + ".part", f)
+
+
 def main(k, T, only=None):
     st = read(f"{S}{k}/stems.json", {})
     own = (st.get("from") or "").startswith("Split from the DJ mix")
@@ -339,4 +394,4 @@ if __name__ == "__main__":
     os.makedirs(T, exist_ok=True)
     only = next((a[7:] for a in sys.argv if a.startswith("--song=")), None)
     for k in A or sorted(d for d in os.listdir(O) if os.path.exists(f"{O}{d}/songs.json")):
-        put(k, T) if "--put" in sys.argv else main(k, T, only)
+        put(k, T) if "--put" in sys.argv else gaps(k, T) if "--gaps" in sys.argv else main(k, T, only)
