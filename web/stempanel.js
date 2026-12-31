@@ -174,7 +174,7 @@ export function stemPanel({ revoice, S, mk, sides, mutate, id, pause, size, sile
     if (songs.length)
       for (const [k, l] of [
         ['made', `${songs.length} songs in this mix`],
-        ['stems', 'Stems of the whole mix'],
+        ['stems', 'Parts of the whole mix'],
       ]) {
         const b = mk('button', page === k ? 'on' : '', l);
         b.dataset.k = `page ${k}`;
