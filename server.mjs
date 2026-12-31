@@ -223,6 +223,39 @@ function voice(id, use) {
     if (/^[\d.]+_-?[\d.]+_-?[\d.]+$/.test(f) || f === 'tuned' || f === 'takes')
       fs.rmSync(path.join(d, f), { recursive: true, force: true });
 }
+// A song that is not open can be heard too, whole or one stem at a time. It plays from its best part on, or from a second
+// of it, and its layers stay packed.
+const best = (s) => Math.max(0, (s.t0 || 0) + ((s.hook?.[0] ?? 0) * 240) / s.bpm);
+const parts = (id) => {
+  const d = dir(id),
+    s = read(path.join(d, 'song.json'), null);
+  if (!s) throw new Error('This song is not ready');
+  const { from, real = [] } = read(path.join(d, 'stems.json'), {});
+  return { dur: s.dur, start: best(s), stems: s.stems, n: s.peaks, from, real };
+};
+function preview(q, r, id, u) {
+  const d = dir(id),
+    { start, stems, real } = parts(id),
+    part = u.searchParams.get('part') || 'song',
+    own = real.find((x) => x.file === part),
+    at = Math.max(0, Math.min(u.searchParams.has('at') ? +u.searchParams.get('at') || 0 : start, (own?.sec ?? 1e9) - 5)),
+    use = part === 'song' ? stems : stems.filter((s) => s === part);
+  if (!own && !use.length) throw new Error('No such stem');
+  const from = (f) => ['-ss', at.toFixed(3), '-i', f],
+    ins = own
+      ? from(path.join(d, own.file))
+      : use.flatMap((s) => {
+          const f = path.join(d, `${s}.pcm`);
+          return fs.existsSync(f) ? ['-f', 's16le', '-ar', '44100', '-ac', '2', ...from(f)] : from(path.join(d, `${s}.flac`));
+        }),
+    mix = use.length > 1 ? ['-filter_complex', `amix=inputs=${use.length}:normalize=0`] : ['-map', '0:a:0'],
+    out = ['-c:a', 'libmp3lame', '-b:a', '192k', '-f', 'mp3', '-'],
+    p = spawn('ffmpeg', ['-v', 'error', '-nostdin', ...ins, ...mix, ...out], { stdio: ['ignore', 'pipe', 'inherit'] });
+  p.on('error', () => r.destroy());
+  r.on('close', () => p.kill('SIGKILL')); // stopped, or another one was pressed
+  r.writeHead(200, { 'content-type': 'audio/mpeg', 'cache-control': 'no-store' });
+  p.stdout.pipe(r);
+}
 // Songs split on another machine arrive packed, at a third of the size, and are unpacked the first time they are opened.
 const opening = new Map();
 const unpack = (d) => {
@@ -520,6 +553,8 @@ http
         }
         if (a === 'songs' && act === 'stretch' && q.method === 'POST') return stretch(r, id, u);
         if (a === 'songs' && act === 'tune' && q.method === 'POST') return await tune(q, r, id);
+        if (a === 'songs' && act === 'stems') return J(r, parts(id));
+        if (a === 'songs' && act === 'preview') return preview(q, r, id, u);
         if (a === 'songs' && act === 'voice' && q.method === 'POST')
           return (voice(id, u.searchParams.get('use')), J(r, { ok: 1 }));
         if (a === 'songs' && act === 'take' && q.method === 'POST') return await take(r, id, u);

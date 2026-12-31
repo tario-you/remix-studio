@@ -236,7 +236,7 @@ const newId = () => `u${Date.now().toString(36)}${Math.floor(Math.random() * 1e4
 
 async function open(song) {
   await Promise.all([loadShots(), keys.load(), beats.load()]);
-  S.side ??= shots.all.length ? 'clips' : 'sounds';
+  S.side ??= 'stems';
   player?.stop();
   id = song;
   const b = `songs/${id}`;
@@ -303,6 +303,7 @@ async function open(song) {
   dirty = true;
 }
 async function play() {
+  library.quiet();
   keys.stop();
   stems.stop();
   if (S.demo) return hush();
@@ -500,6 +501,7 @@ function hush() {
 }
 async function hear(key, make) {
   const same = S.demo === key;
+  library.quiet();
   hush();
   keys.stop();
   stems.stop();
@@ -1044,7 +1046,22 @@ function place() {
       : { left: `${innerWidth - DOCK}px`, top: '0', width: `${DOCK}px`, height: '100%' },
   );
 }
-const library = songLibrary({ mk, J, open, current: () => id, file: () => $('#file').click(), box: $('#library') });
+const library = songLibrary({
+  mk,
+  J,
+  open,
+  current: () => id,
+  file: () => $('#file').click(),
+  box: $('#library'),
+  silent,
+  say,
+  pause: () => {
+    hush();
+    keys.stop();
+    stems.stop();
+    if (S.playing) play();
+  },
+});
 const songs = () => library.toggle();
 
 // ---- hands on
@@ -1682,6 +1699,7 @@ const stems = stemPanel({
   say,
   newId,
   pause: () => {
+    library.quiet();
     hush();
     if (S.playing) play();
   },

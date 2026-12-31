@@ -1,6 +1,110 @@
-// The song library: what is hot, what he likes, and what is ready to remix. One row a song, one button on it.
-export function songLibrary({ mk, J, open, current, file, box }) {
+// The song library: what is hot, what he likes, and what is ready to remix. One row a song: hear it, hear its stems, remix it.
+import { T } from './engine.js';
+import { stemName, wave } from './stempanel.js';
+export function songLibrary({ mk, J, open, current, file, box, pause, silent, say }) {
   const S = { lists: [], ready: [], jobs: {}, have: [], near: {}, tab: null, q: '', shown: false, timer: 0, want: null };
+  let on = null, // { id, part, at, pad } what is playing
+    spread = null, // the song whose stems are listed
+    shown = [];
+  const info = {}; // song id -> its stems
+  const halt = () => {
+    const pad = on?.pad;
+    on = null;
+    if (!pad) return;
+    pad.pause();
+    pad.removeAttribute('src'); // lets go of the line, so the server stops too
+    pad.load();
+  };
+  const quiet = () => on && (halt(), rows());
+  // a song, or one stem of it, from its best part or from a second of it
+  const hear = (id, part, at) => {
+    const same = at == null && on?.id === id && on.part === part;
+    halt();
+    if (!same) {
+      pause();
+      const pad = new Audio(
+        `/api/songs/${id}/preview?part=${encodeURIComponent(part)}${at == null ? '' : `&at=${at.toFixed(2)}`}`,
+      );
+      pad.volume = silent ? 0 : 1;
+      on = { id, part, at, pad };
+      pad.onended = () => on?.pad === pad && quiet();
+      pad.play().catch(() => {
+        if (on?.pad !== pad) return;
+        quiet();
+        say('That did not play');
+        setTimeout(() => say(''), 5000);
+      });
+    }
+    rows();
+  };
+  const hearing = (id, part, name) => {
+    const live = on?.id === id && on.part === part,
+      b = mk('button', live ? 'hear on' : 'hear', live ? 'Stop' : 'Play');
+    b.dataset.i = live ? '■' : '▶';
+    b.dataset.k = `hear ${id} ${part}`;
+    b.setAttribute('aria-label', `${live ? 'Stop' : 'Play'} ${name}`);
+    b.onclick = () => hear(id, part);
+    return b;
+  };
+  const spreadOut = async (id) => {
+    spread = spread === id ? null : id;
+    if (on && on.part !== 'song') halt();
+    rows();
+    if (!spread) return;
+    try {
+      const [d, p] = await Promise.all([
+        J(`/api/songs/${id}/stems`),
+        fetch(`/songs/${id}/peaks.bin`, { cache: 'no-store' }).then((r) => (r.ok ? r.arrayBuffer() : new ArrayBuffer(0))),
+      ]);
+      const all = new Uint8Array(p);
+      info[id] = {
+        from: d.from,
+        start: d.start,
+        real: d.real.map((x) => ({ ...x, part: x.file, dur: x.sec, color: x.voice ? T.vocals.color : '#8aa0ac' })),
+        cut: d.stems.map((s, i) => ({
+          part: s,
+          name: stemName(s),
+          color: T[s].color,
+          dur: d.dur,
+          peaks: all.subarray(i * d.n, (i + 1) * d.n),
+        })),
+      };
+    } catch (e) {
+      spread = null;
+      say(e.message);
+      setTimeout(() => say(''), 5000);
+    }
+    rows();
+  };
+  const now = (x) =>
+    on?.id === x.id && on.part === x.part ? ((on.at ?? Math.min(info[x.id].start, x.dur - 5)) + on.pad.currentTime) / x.dur : -1;
+  const stems = (id, title) => {
+    const w = mk('div', 'parts'),
+      d = info[id];
+    if (!d) return (w.append(mk('p', 'lead', 'Loading')), w);
+    const one = (x) => {
+      const r = mk('div', on?.id === id && on.part === x.part ? 'r on' : 'r'),
+        t = mk('div', 't'),
+        cv = mk('canvas', 'wave');
+      t.append(mk('b', '', x.name));
+      if (x.why) t.append(mk('p', '', x.why));
+      cv.title = 'Click to play from there';
+      cv.onclick = (e) => hear(id, x.part, (e.offsetX / cv.clientWidth) * x.dur);
+      r.append(hearing(id, x.part, `${x.name} of ${title}`), t, cv);
+      shown.push(Object.assign(x, { id, cv }));
+      return r;
+    };
+    if (d.from) w.append(mk('p', 'lead', d.from));
+    if (d.real.length) w.append(mk('h2', '', 'Real recordings'), ...d.real.map(one), mk('h2', '', 'Split into layers'));
+    w.append(...d.cut.map(one));
+    return w;
+  };
+  const move = () => {
+    const x = on && shown.find((x) => x.id === on.id && x.part === on.part);
+    if (x?.cv.isConnected) wave(x.cv, x, now(x));
+    requestAnimationFrame(move);
+  };
+  move();
   const read = async () => {
     Object.assign(S, await J('/api/library'));
     S.tab ??= S.lists[0]?.id || 'ready';
@@ -29,6 +133,7 @@ export function songLibrary({ mk, J, open, current, file, box }) {
       ),
     );
     if (x.rank) r.append(mk('span', 'rank', x.rank));
+    if (ready) r.append(hearing(id, 'song', x.title));
     r.append(t);
     const have = ready || S.have.includes(x.key),
       lost = j?.error && !have;
@@ -43,7 +148,17 @@ export function songLibrary({ mk, J, open, current, file, box }) {
       const b = mk('button', ready ? 'use on' : 'use', id === current() ? 'Open now' : 'Remix');
       b.setAttribute('aria-label', `${b.textContent} ${x.title}`);
       b.onclick = () => (ready ? go(id) : get(x));
+      if (ready) {
+        const s = mk('button', spread === id ? 'use on' : 'use', 'Stems');
+        s.dataset.k = `stems ${id}`;
+        s.setAttribute('aria-expanded', spread === id);
+        s.setAttribute('aria-label', `Stems of ${x.title}`);
+        s.onclick = () => spreadOut(id);
+        r.append(s);
+      }
+      b.dataset.k = `go ${id}`;
       r.append(b);
+      if (ready && spread === id) r.append(stems(id, x.title));
     }
     if (lost) r.classList.add('gone');
     return r;
@@ -51,6 +166,8 @@ export function songLibrary({ mk, J, open, current, file, box }) {
   const rows = () => {
     const w = box.querySelector('.rows');
     if (!w) return;
+    const focus = w.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+    shown = [];
     const l = S.tab === 'ready' ? S.ready.map((s) => ({ ...s, key: s.id })) : S.lists.find((x) => x.id === S.tab)?.songs || [],
       q = S.q.toLowerCase().trim(),
       f = l.filter((x) => !q || `${x.title} ${x.artist || ''} ${x.album || ''}`.toLowerCase().includes(q));
@@ -61,6 +178,8 @@ export function songLibrary({ mk, J, open, current, file, box }) {
       ...f.map((x) => row(x, x.key)),
       ...(f.length ? [] : [mk('p', 'lead', q ? 'Nothing matches.' : 'No songs yet.')]),
     );
+    for (const x of shown) wave(x.cv, x, now(x));
+    if (focus) w.querySelector(`[data-k="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
   };
   const draw = () => {
     const tabs = mk('div', 'sides'),
@@ -103,6 +222,7 @@ export function songLibrary({ mk, J, open, current, file, box }) {
   };
   const hide = () => {
     S.shown = false;
+    halt();
     clearTimeout(S.timer);
     box.hidden = true;
   };
@@ -113,5 +233,5 @@ export function songLibrary({ mk, J, open, current, file, box }) {
     draw();
     tick();
   };
-  return { S, show, hide, toggle: () => (S.shown ? hide() : show()) };
+  return { S, show, hide, quiet, playing: () => on, toggle: () => (S.shown ? hide() : show()) };
 }
