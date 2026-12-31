@@ -1634,8 +1634,16 @@ cv.addEventListener(
   },
   { passive: false },
 );
+// on the song page the space bar is for the song shown there, whatever was clicked last, and never for the remix behind it
+const onSongs = (e) => e.code === 'Space' && library.S.shown && !e.target.closest?.('input:not([type=range]),textarea');
 addEventListener('keydown', (e) => {
-  if (!S.p || (e.target.closest?.('#library,#note,#sounds') && e.code !== 'Escape')) return;
+  if (!onSongs(e)) return;
+  e.preventDefault();
+  if (!e.repeat) library.space();
+});
+addEventListener('keyup', (e) => onSongs(e) && e.preventDefault()); // or the button in focus is pressed as well
+addEventListener('keydown', (e) => {
+  if (!S.p || ((library.S.shown || e.target.closest?.('#library,#note,#sounds')) && e.code !== 'Escape')) return;
   const m = e.metaKey || e.ctrlKey,
     k = S.p.clips.find((c) => c.id === S.sel);
   if (e.code === 'Space') {
