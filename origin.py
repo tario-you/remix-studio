@@ -39,10 +39,10 @@ note = lambda *x: print(*x, file=sys.stderr, flush=True)
 low = lambda s: unicodedata.normalize("NFKC", s or "").lower()
 flat = lambda s: re.sub(r"[\W_]+", "", low(s))
 # what an edit adds to a song's name
-EDIT = (
-    r"(?:dj|mc)?[ ·.]*[^\s()|,，]{0,6}?(?:氛围|旋律|降调|降速|加速|慢速|变速|混搭|混音|慢摇|动感|高燃|女声|男声|女版|男版|纯享|温柔|破碎|失速|卡点|进行曲|硬曲|节奏|说唱|抒情|伤感|热播|抖音|完整|现场|伴奏|乐器|笛子|尾奏|沈念|小八|心动|弹鼓|鼓)+[^\s()|,，]{0,4}?(?:版|dj|remix|混音)?"
-    r"|(?:dj)?[ ]*[\d.]+x[^\s()|,，]*|dj[^\s()|,，]{0,6}版|[^\s()|,，]{0,5}摇(?:版|dj)?(?=$|[\s()])|版本|(?<![a-z])(?:explicit|remix(?:ed)?|mix|edit|slowed|sped(?: up| ver\w*)?|reverb|version|ver|live|cover|bootleg|flip|prod[. ][^()]*|feat[. ][^()]*|ft[. ].*|mashup|instrumental|dj\w*)(?![a-z])"
-)
+WORDS = r"(?:氛围|旋律|降调|降速|加速|慢速|变速|混搭|混音|慢摇|动感|高燃|女声|男声|女版|男版|纯享|温柔|破碎|失速|卡点|进行曲|硬曲|节奏|说唱|抒情|伤感|热播|抖音|完整|现场|伴奏|乐器|笛子|尾奏|小八|心动|弹鼓|鼓)+[^\s()|,，]{0,4}?(?:版|dj|remix|混音)?"
+LATIN = r"(?<![a-z])(?:(?:single|reset|radio|extended|original|club) (?:version|ver|mix|edit)|explicit|remix(?:ed)?|mix|edit|slowed|sped(?: up| ver\w*)?|reverb|version|ver|live|cover|bootleg|flip|prod[. ][^()]*|feat[. ][^()]*|ft[. ].*|mashup|instrumental|dj[a-z0-9]*)(?![a-z])"
+OUT = rf"(?:dj)?{WORDS}|(?:dj)?[ ]*[\d.]+x(?![a-z])|dj[^\s()|,，]{{0,6}}版|dj(?=$|\s)|版本|{LATIN}"
+IN = rf"(?:dj|mc)?[ ·.]*[^\s()|,，]{{0,6}}?{WORDS}|(?:dj)?[ ]*[\d.]+x[^\s()|,，]*|dj[^\s()|,，]{{0,6}}版|^[^\s()|,，]{{0,6}}版$|[^\s()|,，]{{0,5}}摇(?:版|dj)?$|dj$|版本|{LATIN}"  # in brackets the words before it belong to the edit too
 EDITED = r"(?<![a-z])(?:dj|remix|mix|slowed|sped|nightcore|reverb|cover|live|instrumental|beat|bootleg|flip|edit)(?![a-z])|dj|\d\.\d+x|版|伴奏|慢摇|旋律|翻唱|翻自|现场|串烧|混音|进行曲|纯音乐|片段|铃声|合唱|钢琴|吉他|教学"
 
 
@@ -50,11 +50,16 @@ def names_in(title):
     """The names a title may hold, the likeliest first: outside its brackets, then inside, edit words taken off."""
     t = low(title).replace("（", "(").replace("）", ")").replace("【", "(").replace("】", ")").replace("[", "(").replace("]", ")")
     out = []
-    for p in [re.sub(r"\([^)]*\)?", " ", t)] + re.findall(r"\(([^)]*)\)?", t):
+    for cut, p in [(OUT, re.sub(r"\([^)]*\)?", " ", t))] + [(IN, x) for x in re.findall(r"\(([^)]*)\)?", t)]:
         for q in [p] + re.split(r"[|/]|\s\+\s|＋|\+|(?<=[\u4e00-\u9fff])x(?=[\u4e00-\u9fff])", p):
-            q = re.sub(r"\s+", " ", re.sub(EDIT, " ", q)).strip(" -·.~|,，")
-            if len(flat(q)) >= (2 if re.search(r"[^\x00-\x7f]", q) else 3) and flat(q) not in map(flat, out):
+            q = re.sub(r"\s+", " ", re.sub(cut, " ", q)).strip(" -·.~|,，")
+            han = bool(re.search(r"[^\x00-\x7f]", q))
+            if cut is IN and re.search(r"dj|remix", p) and len(flat(q)) < 5:
+                continue  # whose edit it is, not what it is of
+            if len(flat(q)) >= (1 if han and cut is OUT else 2 if han else 3) and flat(q) not in map(flat, out):
                 out.append(q)
+        if cut is OUT and len(l := re.sub(cut, " ", p).split()) >= 3 and all(re.fullmatch(r"[\u4e00-\u9fff]{2,6}", x) for x in l):
+            out += l  # three songs in a row
     return out
 
 
