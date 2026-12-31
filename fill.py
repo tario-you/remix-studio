@@ -46,7 +46,7 @@ def look(x):
     if x.get("url"):  # a copy already known to be right
         r = ask(x, "--url", x["url"])
         if "error" not in r and x.get("sec") and abs((r.get("sec") or 0) - x["sec"]) > 12:
-            r["near"] = "a cut of a different length"
+            r = r | {"near": "a cut of a different length"} if (r.get("sec") or 0) > 0.7 * x["sec"] else {"error": "only a piece of the song"}
         if "error" not in r or r.get("limited"):
             return r
     return ask(x, "--near")
