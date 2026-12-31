@@ -1,0 +1,316 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["numpy"]
+# ///
+"""bits.py [KEY ...] [--tmp=DIR]  -> which exact pieces of each original a DJ took, for every song inside the mix KEY.
+Lays the mix's voice over the original's at every speed and pitch, and follows the mix moment by moment at the likeliest ones:
+which second of the original is heard now, with a price on every jump, so a loop comes out as the same piece again and again. The
+speed whose path holds best wins. What is found waits in DIR; the same with --put puts it in songs/_library/orig/KEY/songs.json
+as "bits": [{from, to (seconds of the original), speed, pitch (the mix against the original), at: [[a, b] ...] (seconds of the
+mix), part, t (what is sung), sure}], which real.py passes on to the page."""
+
+import json, os, subprocess, sys
+import numpy as np
+
+S = os.path.join(os.path.dirname(os.path.abspath(__file__)), "songs/")
+O = S + "_library/orig/"
+SR, HOP, WIN, PER, BINS = 16000, 320, 2048, 24, 120  # a row every 20 ms, 24 bins an octave, five octaves up from 110 Hz
+FPS = SR / HOP
+HOLDS = 0.08  # a wrong song stays below this
+
+
+def sound(f, a=0, b=None):
+    cut = ["-ss", str(a)] + (["-t", str(b - a)] if b else [])
+    x = subprocess.run(["ffmpeg", "-v", "error", *cut, "-i", f, "-map", "0:a:0", "-ar", str(SR), "-ac", "1", "-f", "f32le", "-"], capture_output=True).stdout
+    return np.frombuffer(x, "f4")
+
+
+def look(x):
+    """what is heard, row by row, and how loud: harmonics and vowels, whatever the volume"""
+    x = np.pad(x, WIN // 2)
+    n = max(1, (len(x) - WIN) // HOP + 1)
+    w = np.hanning(WIN).astype("f4")
+    M = np.concatenate([np.abs(np.fft.rfft(np.stack([x[i * HOP : i * HOP + WIN] for i in range(a, min(n, a + 2000))]) * w)).astype("f4") for a in range(0, n, 2000)])
+    f = 110 * 2 ** (np.arange(BINS) / PER) * WIN / SR
+    i = f.astype(int)
+    F = M[:, i] * (1 - (f - i)) + M[:, i + 1] * (f - i)
+    loud = np.sqrt((F**2).mean(1))
+    F = np.log1p(F / (np.percentile(loud, 95) + 1e-9) * 30)
+    F = F - F.mean(1, keepdims=True)
+    k = np.ones(PER + 1) / (PER + 1)
+    F = F - 0.7 * np.apply_along_axis(lambda r: np.convolve(r, k, "same"), 1, F)
+    F = F / (np.linalg.norm(F, axis=1, keepdims=True) + 1e-6)
+    return F.astype("f4"), loud / (np.percentile(loud, 95) + 1e-9)
+
+
+def scaled(F, L, speed):
+    """the original as it goes by at another speed"""
+    p = np.arange(0, len(F) - 1, speed)
+    i = np.minimum(p.astype(int), len(F) - 2)
+    r = (p - i)[:, None].astype("f4")
+    return F[i] * (1 - r) + F[i + 1] * r, L[i]
+
+
+def moved(F, half):
+    """half: how many half semitones up"""
+    G = np.zeros_like(F)
+    if half >= 0:
+        G[:, half:] = F[:, : BINS - half]
+    else:
+        G[:, :half] = F[:, -half:]
+    return G
+
+
+def tempo(m, ml, o, ol, speeds, halves, n):
+    """(score, speed, half semitones) at which windows of the mix agree best with some place in the original"""
+    w = int(2.4 * FPS)
+    c = np.convolve(ml > 0.12, np.ones(w), "valid") if len(m) > w else np.ones(1)
+    at = []
+    for i in np.argsort(-c):
+        if all(abs(i - j) > w * 0.6 for j in at):
+            at.append(int(i))
+        if len(at) == n:
+            break
+    W = [m[i : i + w] * np.minimum(1, ml[i : i + w] / 0.3)[:, None] for i in at]
+    out = []
+    for s in speeds:
+        g, gl = scaled(o * np.minimum(1, ol / 0.3)[:, None], ol, s)
+        if len(g) <= w:
+            continue
+        N = 1 << int(np.ceil(np.log2(len(g) + w)))
+        G = np.fft.rfft(g, N, axis=0)
+        e = np.concatenate([[0], np.cumsum((g**2).sum(1))])
+        e = np.sqrt(e[w:] - e[:-w]) + 0.35 * np.sqrt(w)
+        Q = [np.conj(np.fft.rfft(x, N, axis=0)) for x in W]
+        for h in halves:  # the original moved up by h
+            a, b = (slice(h, BINS), slice(0, BINS - h)) if h >= 0 else (slice(0, BINS + h), slice(-h, BINS))
+            t = [np.fft.irfft((q[:, a] * G[:, b]).sum(1), N)[: len(e)] / e / (np.linalg.norm(x[:, a]) + 0.2 * np.sqrt(w)) for q, x in zip(Q, W)]
+            out.append((float(np.mean(sorted((float(c.max()) for c in t), reverse=True)[: max(1, len(t) * 2 // 3)])), float(s), h))
+    return sorted(out, reverse=True)
+
+
+def follow(m, ml, o, ol, speed, half, jump=9.0, base=0.32):
+    """for each row of the mix the row of the original (at the mix's speed) that is heard, or -1; and how well each agrees"""
+    g, gl = scaled(moved(o, half), ol, speed)
+    e = m @ g.T  # rows of the mix by rows of the original
+    e *= np.minimum(1, ml / 0.25)[:, None]
+    e = e - base * np.minimum(1, ml / 0.25)[:, None] - 0.15 * (np.minimum(1, gl / 0.3)[None, :] - np.minimum(1, ml / 0.3)[:, None]) ** 2
+    T, K = e.shape
+    best = np.zeros(K, "f4")
+    none, back, hop = 0.0, np.zeros((T, K), "bool"), np.zeros(T, "i4")
+    src = np.zeros(T, "bool")  # into "not here" from the best place
+    for t in range(T):
+        go = np.empty(K, "f4")
+        go[0], go[1:] = -1e9, best[:-1]  # the next moment of the same piece
+        top = int(best.argmax())
+        jumped = max(float(best[top]), none) - jump * (1 if best[top] >= none else 0.5)
+        hop[t] = top if best[top] >= none else -1
+        back[t] = go < jumped
+        new = np.maximum(go, jumped) + e[t]
+        src[t] = best[top] - jump * 0.5 > none
+        none = max(none, float(best[top]) - jump * 0.5)
+        best = new
+    gain = max(float(best.max()), none)
+    path, k = np.full(T, -1), int(best.argmax()) if best.max() > none else -1
+    for t in range(T - 1, -1, -1):
+        path[t] = k
+        if k >= 0:
+            k = int(hop[t]) if back[t, k] else k - 1
+        elif src[t]:
+            k = int(hop[t]) if hop[t] >= 0 else int(-1)
+    fit = np.array([float(m[t] @ g[k]) if k >= 0 else 0 for t, k in enumerate(path)])
+    return path, fit, gain
+
+
+def pieces(path, fit, ml, speed, a0):
+    """runs of the path: [mix from, mix to, original from, original to, how sure]"""
+    out, t = [], 0
+    while t < len(path):
+        if path[t] < 0:
+            t += 1
+            continue
+        u = t
+        while u + 1 < len(path) and path[u + 1] == path[u] + 1:
+            u += 1
+        on = ml[t : u + 1] > 0.12
+        if on.sum() * 1 / FPS > 0.25:
+            lo, hi = t + int(on.argmax()), u - int(on[::-1].argmax())
+            out.append([a0 + lo / FPS, a0 + (hi + 1) / FPS, path[lo] * speed / FPS, (path[hi] + 1) * speed / FPS, float(fit[t : u + 1][on].mean())])
+        t = u + 1
+    return out
+
+
+def align(mix, orig, spans, log=print):
+    """(speed, pitch, how well it holds, pieces). How well: what the whole path earns a voiced moment, jumps paid; crumbs earn little"""
+    o, ol = look(sound(orig))
+    M = [(a, *look(sound(mix, a, b))) for a, b in spans]
+    long = max(M, key=lambda x: (x[2] > 0.12).sum())
+    n = min(5, 2 + len(long[1]) // 1000)
+    tried, best = [], None
+    for score, s, h in tempo(long[1], long[2], o, ol, np.arange(0.64, 1.72, 0.03), range(-15, 16), n):
+        if any(abs(s - q) < 0.05 and abs(h - w) < 2 for q, w in tried):
+            continue
+        tried.append((s, h))
+        _, s, h = tempo(long[1], long[2], o, ol, np.arange(s - 0.03, s + 0.0301, 0.005), range(max(-16, h - 1), min(16, h + 1) + 1), n)[0]
+        W = [(a, ml, *follow(m[:1500], ml[:1500], o, ol, s, h)) for a, m, ml in M[:2]]
+        q = sum(w[4] for w in W) / max(50, sum((w[1][:1500] > 0.12).sum() for w in W))
+        log(f"   speed {s:.3f} pitch {h / 2:+} score {score:.2f} holds {q:.3f}")
+        if best is None or q > best[0]:
+            best = q, s, h
+        if len(tried) == 6 or q > 0.2:
+            break
+    q, s, h = best
+    out, gain, voiced = [], 0, 0
+    for a, m, ml in M:
+        path, fit, g = follow(m, ml, o, ol, s, h)
+        # a chorus sung twice in the original is there twice, and the path hops between them: with a higher price on a jump
+        # it stays in one, and that is better wherever it explains the mix nearly as well
+        far = follow(m, ml, o, ol, s, h, jump=36.0)
+        well = lambda f: ((f - 0.32) * (ml > 0.12) * (f != 0)).sum()
+        if well(far[1]) > 0.88 * well(fit):
+            path, fit = far[:2]
+        out += pieces(path, fit, ml, s, a)
+        gain, voiced = gain + g, voiced + (ml > 0.12).sum()
+    return s, h / 2, gain / max(50, voiced), out
+
+
+def fits(m, ml, g):
+    on = ml > 0.12
+    return float((m * g).sum(1)[on].mean()) if on.any() and len(g) == len(m) else 0.0
+
+
+def bits(mix, orig, spans, part, log=lambda *x: None):
+    """the pieces of orig heard in the mix, each once, with every place it is heard"""
+    speed, pitch, score, P = align(mix, orig, spans, log=log)
+    o, ol = look(sound(orig))
+    g = scaled(moved(o, round(pitch * 2)), ol, speed)[0]
+    row = lambda x: int(round(x * FPS / speed))
+    # small slips of a long run are one run
+    R = []
+    for p in P:
+        q = R and R[-1]
+        if q and p[0] - q[1] < 1.5 and abs((p[2] - q[3]) - (p[0] - q[1]) * speed) < 0.2:
+            n, w = q[1] - q[0], p[1] - p[0]
+            R[-1] = [q[0], p[1], q[2], p[3], (q[4] * n + p[4] * w) / (n + w)]
+        else:
+            R.append(list(p))
+    R = [p for p in R if (p[1] - p[0]) * FPS * (p[4] - 0.32) > 16]  # less than that a wrong song gives too
+    # a chorus is often the same recording twice: heard as well in a place already taken, it is that place
+    own = {a: look(sound(mix, a, b)) for a, b in spans}
+    R.sort(key=lambda p: p[0] - p[1])
+    out = []
+    for p in R:
+        a0 = max(a for a in own if a <= p[0] + 0.1)
+        m, ml = (x[int(round((p[0] - a0) * FPS)) : int(round((p[1] - a0) * FPS))] for x in own[a0])
+        for b in out:
+            # where in that place it would be: the same words, so within it
+            best = max(((fits(m, ml, g[k : k + len(m)]), k) for k in range(max(0, row(b["from"]) - 6), max(1, row(b["to"]) - len(m) + 8))), default=(0, 0))
+            if best[0] > p[4] - 0.05:
+                b["at"].append([p[0], p[1]])
+                b["w"].append((p[4], p[1] - p[0]))
+                break
+        else:
+            out.append(dict({"from": p[2], "to": p[3]}, speed=speed, pitch=pitch, at=[[p[0], p[1]]], part=part, w=[(p[4], p[1] - p[0])]))
+    for b in out:
+        b["at"].sort()
+        # heard again straight after itself: the piece ends exactly where it starts over
+        again = [y[0] - x[0] for x, y in zip(b["at"], b["at"][1:]) if abs(y[0] - x[1]) < 0.25 and abs((x[1] - x[0]) - (b["to"] - b["from"]) / speed) < 0.3]
+        if again:
+            b["to"] = b["from"] + float(np.median(again)) * speed
+        w = b.pop("w")
+        b["sure"] = round(sum(f * s for f, s in w) / sum(s for _, s in w), 2)
+        b["from"], b["to"] = round(b["from"], 2), round(b["to"], 2)
+        b["at"] = [[round(x, 2), round(y, 2)] for x, y in b["at"]]
+        b["speed"] = round(b["speed"], 3)
+    return sorted(out, key=lambda b: b["at"][0][0]), score
+
+
+def words(b, lines):
+    """what is sung in the mix while this piece is heard for the first time in full"""
+    a, z = max(b["at"], key=lambda x: (round(x[1] - x[0], 1), -x[0]))
+    L = [(max(a, l["a"]), min(z, l["b"]), l) for l in lines]
+    return " / ".join(dict.fromkeys(l["t"].strip() for x, y, l in L if y - x > 0.45 * (l["b"] - l["a"]))) or None
+
+
+def main_ones(B, most=6):
+    """the pieces worth a button: nearly the same one twice is one, and the few that are heard the longest"""
+    out = []
+    for q in sorted(B, key=lambda q: q["from"] - q["to"]):
+        for w in out:
+            if min(q["to"], w["to"]) - max(q["from"], w["from"]) > 0.7 * (q["to"] - q["from"]):
+                w["at"] = sorted(w["at"] + q["at"])
+                break
+        else:
+            out.append(q | {"at": list(q["at"])})
+    out = sorted(out, key=lambda q: -sum(b - a for a, b in q["at"]))[:most]
+    return sorted(out, key=lambda q: q["at"][0][0])
+
+
+def put(k, T):
+    """what was found, into songs.json with its words"""
+    f = f"{O}{k}/songs.json"
+    got, J = read(f"{T}/{k}.json"), read(f)
+    own = (read(f"{S}{k}/stems.json", {}).get("from") or "").startswith("Split from the DJ mix")
+    heard = (read(f"{S}{k}/lyrics.json") or {}).get("lines", []) if own else []  # else its seconds are those of the original
+    for n, b in got.items():
+        x = J[int(n)]
+        x["bits"] = [q | {"t": w} if q["part"] == "voice" and (w := words(q, x.get("lines") or heard)) else q for q in main_ones(b)]
+        if not b:
+            del x["bits"]
+    json.dump(J, open(f + ".part", "w"), ensure_ascii=False, indent=1)
+    os.replace(f + ".part", f)
+    print(k, [len(x.get("bits", [])) for x in J], flush=True)
+
+
+def read(f, no=None):
+    try:
+        return json.load(open(f))
+    except (OSError, ValueError):
+        return no
+
+
+def mixfiles(k, T):
+    """the mix's voice, and its music without the voice"""
+    d = f"{S}{k}/"
+    n = lambda s: d + s + (".flac" if os.path.exists(d + s + ".flac") else ".pcm")
+    raw = lambda f: ["-f", "s16le", "-ar", "44100", "-ac", "2", "-i", f] if f.endswith(".pcm") else ["-i", f]
+    v, m = f"{T}/{k}-voice.flac", f"{T}/{k}-music.flac"
+    if not os.path.exists(m):
+        subprocess.run(["ffmpeg", "-v", "error", "-y", *raw(n("vocals")), "-ar", "16000", "-ac", "1", v], check=True)
+        P = [n(s) for s in ("piano", "guitar", "other", "bass") if os.path.exists(n(s))]
+        subprocess.run(["ffmpeg", "-v", "error", "-y", *sum((raw(f) for f in P), []), "-filter_complex", f"amix=inputs={len(P)}:normalize=0", "-ar", "16000", "-ac", "1", m], check=True)
+    return v, m
+
+
+def main(k, T):
+    st = read(f"{S}{k}/stems.json", {})
+    own = (st.get("from") or "").startswith("Split from the DJ mix")
+    if not own and not os.path.exists(f"{T}/{k}-music.flac"):
+        return print(k, "opens an original: split its mix into", f"{T}/{k}-voice.flac and -music.flac first", flush=True)
+    v, m = mixfiles(k, T)
+    got = {}
+    for n, x in enumerate(st["songs"]):
+        F = {("voice" if s["voice"] else "music"): f"{S}{k}/{s['file']}" for s in reversed(x["stems"]) if s["voice"] or s["name"] in ("Music", "Instrumental")}
+        best = []
+        for part, src in (("voice", v), ("music", m)):
+            if part in F and not (part == "music" and best):
+                try:
+                    b, score = bits(src, F[part], [tuple(a) for a in x["at"]], part, lambda s: print(k, x["title"], part, s, flush=True))
+                except Exception as e:
+                    print(k, x["title"], part, "FAILED", repr(e)[:120], flush=True)
+                    continue
+                heard = sum(z - a for q in b for a, z in q["at"])
+                print(f"{k} | {x['title']} | {part} HOLDS {score:.3f} | {heard:.0f} s of {sum(z - a for a, z in x['at']):.0f}", flush=True)
+                for q in b:
+                    print("     ", {a: c for a, c in q.items() if a != "at"}, "x", len(q["at"]), q["at"][:5], flush=True)
+                best = b if score >= HOLDS else []
+        got[n] = best
+    json.dump(got, open(f"{T}/{k}.json", "w"), ensure_ascii=False)
+
+
+if __name__ == "__main__":
+    A = [a for a in sys.argv[1:] if a[0] != "-"]
+    T = next((a[6:] for a in sys.argv if a.startswith("--tmp=")), "/tmp/bits")
+    os.makedirs(T, exist_ok=True)
+    for k in A or sorted(d for d in os.listdir(O) if os.path.exists(f"{O}{d}/songs.json")):
+        (put if "--put" in sys.argv else main)(k, T)
