@@ -16,7 +16,7 @@ S = os.path.join(os.path.dirname(os.path.abspath(__file__)), "songs/")
 O = S + "_library/orig/"
 SR, HOP, WIN, PER, BINS = 16000, 320, 2048, 24, 120  # a row every 20 ms, 24 bins an octave, five octaves up from 110 Hz
 FPS = SR / HOP
-HOLDS = {"voice": 0.08, "music": 0.3}  # a wrong song stays below this; a tune repeats itself, so it has to hold better
+HOLDS = {"voice": 0.12, "music": 0.3}  # the best of 28 wrong songs held at 0.084; a tune repeats itself, so it has to hold better
 
 
 def sound(f, a=0, b=None):
@@ -263,8 +263,14 @@ def put(k, T):
     """what was found, into songs.json with its words"""
     f = f"{O}{k}/songs.json"
     got, J = read(f"{T}/{k}.json"), read(f)
-    own = (read(f"{S}{k}/stems.json", {}).get("from") or "").startswith("Split from the DJ mix")
-    heard = (read(f"{S}{k}/lyrics.json") or {}).get("lines", []) if own else []  # else its seconds are those of the original
+    came = read(f"{S}{k}/stems.json", {}).get("from") or ""
+    heard = (read(f"{S}{k}/lyrics.json") or {}).get("lines", [])
+    if not came.startswith("Split from the DJ mix"):  # the seconds of its lyrics are those of the original it opens
+        main, heard = came.partition(": ")[2] or came, [dict(l) for l in heard]
+        for x in J:
+            for q in (got.get(f"{x['title']}|{x['artist']}") or []) if main.startswith(x["title"] + " by ") else []:
+                q["t"] = words({"at": [[q["from"], q["to"]]]}, heard)
+        heard = []
     for x in J:
         b = got.get(f"{x['title']}|{x['artist']}")
         if b is None:
