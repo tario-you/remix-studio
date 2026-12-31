@@ -757,10 +757,8 @@ def parts(out, best, kin, hits, pieces, timed, artist, card, title):
     for n in joined(title):  # the title names the songs it joins: where nothing was heard of one, it is a lead
         if not any(core(n) == core(x["title"]) or core(n) in core(x["title"]) for x in got):
             r, b2, k2 = judge(n, "", 0, [], [], "", [])
-            if not b2 or not b2["first"] or core(b2["title"]) != core(n) or re.search(EDITED + "|phonk", low(b2["title"])):
-                got.append(dict(title=n, artist=None, sec=None, role="voice", **{"from": None, "to": None}, how=["the mix's own title names it; whose song it is was not found"], sure=0.3))
-            else:
-                got.append(dict(title=b2["title"], artist=b2["artist"].replace("、", "/"), sec=b2["sec"], role="voice", **{"from": None, "to": None}, how=["the mix's own title names it", "first recording: a catalog says so"], sure=0.5))
+            lead = b2 and b2["first"] and core(b2["title"]) == core(n) and not re.search(EDITED + "|phonk", low(b2["title"]))
+            got.append(dict(title=n, artist=None, sec=None, role="voice", **{"from": None, "to": None}, how=["the mix's own title names it; whose song it is is not proven"], sure=0.3, **({"maybe": dict(title=b2["title"], artist=b2["artist"].replace("、", "/"), sec=b2["sec"])} if lead else {})))
     for x in got:
         if x["sure"] < 0.75:
             x["uncertain"] = True
