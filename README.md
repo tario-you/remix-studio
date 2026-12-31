@@ -63,7 +63,7 @@ Then you change what you want and press **Export MP4**. The video is the studio 
 
 ## Songs
 
-**Songs** opens the library. Press **Get** on a song and the studio finds the original recording, downloads it and splits it into layers. That takes a few minutes, one song at a time, and it carries on if you close the page. Then press **Remix**. You can also add a file of your own.
+**Songs** opens the library. The studio finds and downloads every song on your lists by itself, one at a time, so there is nothing to fetch. Press **Remix** and it splits the song into layers and opens it: a few minutes the first time, at once after that. When a DJ's edit is nowhere, you get another version, and the row says so. You can also add a file of your own.
 
 The lists are yours to fill, in `songs/_library/lists.json`:
 
@@ -79,7 +79,7 @@ The lists are yours to fill, in `songs/_library/lists.json`:
 
 - `key` is any short name of letters and numbers, one per song.
 - `sec` is the official length. It is optional, and helps the finder skip live versions and covers.
-- `find.py` looks on Bilibili first, then SoundCloud, NetEase and YouTube. Songs belong to the people who made them, so none come with this repo.
+- `fill.py` works through the lists, and `find.py` looks on Bilibili first, then SoundCloud, NetEase and YouTube. Songs belong to the people who made them, so none come with this repo.
 
 ## DJ clips
 

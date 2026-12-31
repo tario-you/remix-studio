@@ -222,6 +222,18 @@ const unpack = (d) => {
     );
   return opening.get(d);
 };
+// Every song of the lists is found and downloaded by itself, before anyone presses it.
+let filling = null;
+const fill = () => {
+  if (filling || !fs.existsSync(path.join(LIB, 'lists.json'))) return;
+  const log = fs.openSync(path.join(LIB, 'fill.log'), 'a');
+  filling = spawn('nice', ['-n', '10', 'uv', 'run', '-q', path.join(ROOT, 'fill.py'), LIB], { stdio: ['ignore', log, log] });
+  filling.on('error', () => {});
+  filling.on('close', () => {
+    fs.closeSync(log);
+    setTimeout(() => (filling = null), 6e4); // looked at again the next time the page asks, a minute later at the soonest
+  });
+};
 async function nextSong() {
   if (lib.now) return;
   if (!lib.queue.length) return takeEcho();
@@ -317,7 +329,7 @@ const library = () => ({
   ...found(),
   jobs: {
     ...Object.fromEntries(lib.queue.map((k, i) => [k, { step: i ? `Waiting, ${i} ahead` : 'Next' }])),
-    ...Object.fromEntries(Object.entries({ ...read(MISSING, {}), ...lib.bad }).map(([k, error]) => [k, { error }])),
+    ...Object.fromEntries(Object.entries({ ...read(MISSING, {}), ...lib.bad }).map(([k, e]) => [k, { error: e.error || e }])),
     ...(lib.now ? { [lib.now.key]: lib.now } : {}),
   },
 });
@@ -465,7 +477,10 @@ http
       if (m) {
         const [, a, id, act] = m;
         if (a === 'songs' && !id) return J(r, ready());
-        if (a === 'library' && !id) return J(r, library());
+        if (a === 'library' && !id) {
+          fill();
+          return J(r, library());
+        }
         if (a === 'library' && q.method === 'POST') return (askSong(id), J(r, { ok: 1 }));
         if (a === 'songs' && act === 'remix' && q.method === 'PUT') {
           const b = await body(q);
