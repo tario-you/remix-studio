@@ -99,6 +99,7 @@ class Song:
         return any(alone(n) if re.fullmatch("[\u4e00-\u9fff]{1,3}", n) else n in s.flat(e["title"]) for n in s.names)
 
     theirs = lambda s, e: any(n in s.flat(e["title"]) + s.flat(e["by"]) for n in s.by)
+    own = lambda s, e: any(n in s.flat(e["by"]) for n in s.by)  # put there by the singer or the label, not by a fan or a cover's singer
 
     def look(s):
         """Everything the open sites have under this name: [{title, by, sec, url, site}]."""
@@ -283,7 +284,7 @@ def gather(title, artist, sec, d, src, mix="", **more):
         twin = lambda e: s.theirs(e) and far(e, n) < 0.6
         l = [e for e in all_ if e["kind"].startswith("instrumental") and not re.search(KEYS, e["more"]) and far(e, n) <= 25 and 45 < e["sec"] < 900 and (s.theirs(e) or far(e, n) <= 4)]
         # or as long as another version he sang and gives away: then that version comes too
-        pair = lambda e: next((x for x in all_ if x["kind"] == "orig" and x["site"] == e["site"] and s.theirs(x) and s.theirs(e) and far(x, e["sec"]) < 0.3 and not x.get("paid")), None) if e["site"] in ("NetEase", "Kugou") and not e.get("paid") else None
+        pair = lambda e: next((x for x in all_ if x["kind"] == "orig" and x["site"] == e["site"] and s.own(x) and s.own(e) and far(x, e["sec"]) < 0.3 and not x.get("paid")), None) if e["site"] in ("NetEase", "Kugou") and not e.get("paid") else None
         l.sort(key=lambda e: (-(5 * twin(e) + 3 * bool(pair(e)) + 3 * s.theirs(e) + 2.5 * (far(e, n) < 0.6) + 2 * official(e) - far(e, n) / 6 - 2 * bool(re.search("消音|去人声|去除人声|ai", e["more"]))), e["n"]))
         free_twins = [e for e in l if twin(e) and not e.get("paid")]
         insts = s.some(l, 3 if free_twins else 4, d) if origs else []
@@ -293,7 +294,8 @@ def gather(title, artist, sec, d, src, mix="", **more):
         parts = [e for k in dict.fromkeys(e["kind"] for e in p) for e in s.some([e for e in p if e["kind"] == k][:3], 2, d)] if origs else []
     for e in all_:
         e["listed"], e["official"], e["theirs"] = bool(listed(e)), official(e), s.theirs(e)
-    keep = ("file", "kind", "title", "by", "url", "site", "sec", "real_sec", "codec", "kbps", "listed", "official", "theirs", "bad", "paid")
+        e["own"] = s.own(e)
+    keep = ("file", "kind", "title", "by", "url", "site", "sec", "real_sec", "codec", "kbps", "listed", "official", "theirs", "own", "bad", "paid")
     slim = lambda e: {k: e[k] for k in keep if k in e}
     job = dict(title=title, artist=artist, sec=sec, sample=ref, have=[slim(e) for e in origs + insts + parts], refused=[slim(e) for e in all_ if "bad" in e], missed=sorted(set(s.missed)), took=round(time.time() - t0), **more)
     if mix:
