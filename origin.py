@@ -674,6 +674,12 @@ def judge(title, artist, sec, marks, heard, own, by):
     if page >= 0.35 and much < 0.03 and len(tokens(text)) > 40 and not good:
         out["audio"] = "the audio here is another song"
     out["ids"] = {c["at"]: c["id"] for c in reversed(kin) if same_who(c["artist"], best["artist"]) and abs(c["sec"] - best["sec"]) <= 3 and c["at"] != "lrclib"}
+    others = {}  # 年轮 has two: the one who wrote it and the one it was written for
+    for c in kin:
+        if c["first"] and not same_who(c["artist"], best["artist"]) and not re.search(EDITED, low(c["title"])):
+            others.setdefault(flat(c["artist"]), {k: c[k] for k in ("title", "artist", "sec")})
+    if others:
+        out["others"] = list(others.values())[:3]
     if not ways:  # a name alone proves nothing: it is only a place to look
         own_name = not out.get("same") and core(best["title"]) == core(title) and (len(tokens(core(title))) >= 3 or len(core(title)) >= 9)
         maybe = {k: out[k] for k in ("title", "artist", "sec")} if own_name or (lined and not out.get("same")) else None
