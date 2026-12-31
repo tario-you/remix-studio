@@ -25,7 +25,7 @@ KEYS = r"降\s*[\d一二三四五六]|升\s*[\d一二三四五六]|[+-]\d\s*(key
 LIVE = r"歌切|切片|歌回|直播|翻唱|翻自|弹唱|cover"  # sung again by somebody else
 ONLY = r"only|(?<![a-z])stems?(?![a-z])|isolated|分轨|单轨|音轨|multitrack|干声"
 KINDS = (  # what a title says a file is, the first that fits
-    ("instrumental-with-backing-voices", r"和声伴奏|带和声|有和声|和声版伴奏|with backing"),
+    ("instrumental-with-backing-voices", r"(?<!无)和声伴奏|(?<!不)带和声|有和声|(?<!无)和声版伴奏|with backing"),
     ("instrumental", INST),
     ("backing-voices", r"和声|和音|backing vocals?|harmon(y|ies)"),
     ("drums", rf"^(?=.*({ONLY}))(?=.*(鼓|drums?))"),
@@ -327,6 +327,7 @@ def place(d, out):
     os.makedirs(out, exist_ok=True)
     card, old, name = read(f"{d}/card.json"), read(f"{out}/card.json"), {}
     good = lambda c: (("split", "subtract", "acapella").index(c.get("voice", "split")), len([t for t in c.get("stems", []) if t["kind"] != "orig-as-first-listed"]), "rough" in c, bool(c.get("orig")))
+    card = {k: old[k] for k in ("mix_match", "same_recording", "mixes") if k in old} | card
     card["seen"] += [t for t in old.get("seen", []) if "is resting" not in (t.get("why") or "") and t["url"] not in {x.get("url") for x in card["seen"] + card["stems"] + [card["orig"] or {}]}]
     if old.get("ready") and good(card) <= good(old):
         shutil.rmtree(d)

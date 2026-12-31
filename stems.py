@@ -172,7 +172,7 @@ def judge(d):
     plain, both = of.get("instrumental"), of.get("instrumental-with-backing-voices")
     for kind, a, b in (("lead-and-backing-voices" if both else "voice", card["orig"], plain), ("lead-voice", card["orig"], both), ("backing-voices", both, plain)):
         if a and b and b.get("cancels") and kind not in of:
-            f = "voice.flac" if a is card["orig"] and (b is plain or not plain) else f"{kind}.flac"
+            f = "voice.flac" if a is card["orig"] and not any(t["file"] == "voice.flac" for t in card["stems"]) else f"{kind}.flac"
             h = voice(f"{d}/{a['came']}", f"{d}/{b['came']}", f"{d}/{f}")
             b |= {k: h[k] for k in NUMBERS if k in h} if a is card["orig"] else {}
             if h["stem"]:
@@ -184,6 +184,8 @@ def judge(d):
             h = voice(f"{d}/{a['came']}", f"{d}/{b['came']}", f"{d}/voice-rough.flac")
             if h.get("left_db", 0) < -8:
                 card["rough"] = dict(file="voice-rough.flac", came="voice-rough.flac", made=f"{a['file']} minus {b['file']}", **{k: h[k] for k in ("left_db", "left_by_hz", "after_db", "phase")})
+    if any(t["file"] == "voice.flac" for t in card["stems"]):
+        card.pop("rough", None)
     card["voice"] = "acapella" if any(t["kind"] == "lead-voice" and "made" not in t for t in card["stems"]) else "subtract" if any(t["file"] == "voice.flac" for t in card["stems"]) else "split"
     if job["missed"]:
         card["missed"] = job["missed"]  # sites that did not answer: worth asking again
