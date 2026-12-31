@@ -4,7 +4,8 @@
 # ///
 """a real song's name -> everything the open sites have that could be its original, its instrumental or a real stem.
 gather.py --title T --artist A [--sec LENGTH] [--mix OUR_COPY] --out DIR
-gather.py --library LIB [--ways N] [--wait SECONDS]  every song of LIB/origin.json, three at a time, as they are named
+gather.py --library LIB [--ways N] [--wait SECONDS] [--again]  every song of LIB/origin.json, three at a time, as they are
+named; --again also looks once more for those whose voice was not found yet
 gather.py --settle LIB  puts what stems.py has measured in its place, LIB/orig/KEY
 Only looks and downloads, so it is light. Each song goes to LIB/orig/.in/NAME with job.json, which says what each file claims to
 be; stems.py measures them, here or on another computer, and only then is anything believed. Only what a site gives away without
@@ -52,7 +53,7 @@ class Rests:
     def tired(r, site, e):
         if re.search(r"\b(412|429)\b|not a bot", str(e)):
             with lock:
-                x = r.all() | {site: time.time() + 1200}
+                x = r.all() | {site: time.time() + 3600}
                 write(r.file, x)
             say(f"{site} asks for a rest")
 
@@ -368,7 +369,7 @@ def settle(L):
             write(f"{L}/orig/{where}/card.json", dict(title=r["title"], artist=r["artist"], same=w, voice=c["voice"], ready=True) | ({} if m is None else dict(mix_match=m, same_recording=m > 0.95)))
 
 
-def library(L, ways, wait):
+def library(L, ways, wait, again=False):
     end, taken, mine = time.time() + wait, {}, threading.Lock()
     rests.file = f"{L}/src/rests.json"
     inbox = lambda where: f"{L}/orig/.in/" + where.replace("/", "-")
@@ -385,7 +386,7 @@ def library(L, ways, wait):
             return where, key, r
         for where, key, r in l:  # then those that a site still owes an answer, once it has had its rest
             c = read(f"{L}/orig/{where}/card.json")
-            if where not in taken and c.get("ready") and c.get("voice") == "split" and "same" not in c and owed(c) and all(map(rests.over, owed(c))) and not os.path.exists(inbox(where)):
+            if where not in taken and c.get("ready") and c.get("voice") == "split" and "same" not in c and (again or owed(c) and all(map(rests.over, owed(c)))) and not os.path.exists(inbox(where)):
                 taken[where] = song(r)
                 return where, key, r
 
@@ -420,9 +421,10 @@ if __name__ == "__main__":
         ap.add_argument(f"--{k}", default="")
     for k in ("sec", "wait", "ways"):
         ap.add_argument(f"--{k}", type=float, default=0)
+    ap.add_argument("--again", action="store_true")
     p = ap.parse_args()
     if p.library:
-        library(os.path.abspath(p.library), p.ways, p.wait)
+        library(os.path.abspath(p.library), p.ways, p.wait, p.again)
     elif p.settle:
         settle(os.path.abspath(p.settle))
     elif p.title and p.out:
