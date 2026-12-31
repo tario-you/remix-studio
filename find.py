@@ -175,8 +175,10 @@ def fetch(got, least, near=""):
 
 
 fetch(got, 6.5)
+# A short plain name, "Memory" or "Slow Motion", belongs to many songs, so only a telling one is looked for without its singer.
+telling = len(bare) >= (12 if bare.isascii() else 3)
 # Small uploads leave the singer out: the same name at the same length, to the second or two, is the song.
-if a.near and a.sec and len(bare) > 1:
+if a.near and a.sec and telling:
     l = []
     for where in (kuwo, bilibili, soundcloud, netease):
         if where is bilibili and limited():
@@ -184,7 +186,7 @@ if a.near and a.sec and len(bare) > 1:
         try:
             for e in where(re.sub(r"[(（\[【|].*", "", a.title).strip() or a.title):
                 t, by, d = low((e or {}).get("title")), low((e or {}).get("channel")), abs(((e or {}).get("duration") or 0) - a.sec)
-                if d <= 2 and bare in flat(t) and not set(re.findall(OTHER, t)) - asked:
+                if d <= 2 and bare == flat(re.sub(r"[(（\[【].*?[)）\]】]", "", t)) and not set(re.findall(OTHER, t)) - asked:
                     l.append((9 - d + (4 if any(x in flat(t) + flat(by) for x in names) else 0) + 2 * len(asked & set(re.findall(OTHER, t))) + (1 if flat(t) == bare else 0), e["url"], e))
         except Exception as x:
             why = why if limited() else str(x)
@@ -193,7 +195,7 @@ if a.near and a.sec and len(bare) > 1:
         fetch([g], 0, "" if g[0] >= 11 else "the same name and length, maybe another singer")
 # A DJ's edit that no open site has: another DJ version of the same song, and if there is none, the song itself
 EDIT = r"dj|remix|mix|慢摇|摇|氛围|旋律|降调|降速|加速|动感|混搭|纯享|语录|女声|男声|温柔|0\.\d|1\.\d|x\b|版"
-if a.near and not limited() and (re.search(EDIT, low(a.title)) or "dj" in low(a.artist)):
+if a.near and telling and not limited() and (re.search(EDIT, low(a.title)) or "dj" in low(a.artist)):
     song = re.sub(r"[(（\[【|].*", "", a.title).strip() or a.title
     song = re.sub(r"(?i)\s*(dj|remix|版)+\s*$", "", song).strip()
     key = flat(song)
