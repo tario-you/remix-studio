@@ -45,7 +45,7 @@ def lag(a, b):
     i = int(np.argmax(np.abs(c)))
     y0, y1, y2 = abs(c[i - 1]), abs(c[i]), abs(c[(i + 1) % N])
     d = 0.5 * (y0 - y2) / (y0 - 2 * y1 + y2 - 1e-20)
-    return (i if i < N // 2 else i - N) + float(d), float(c[i] / (np.sqrt((a @ a) * (b @ b)) + 1e-12))
+    return (i if i < len(b) else i - N) + float(d), float(c[i] / (np.sqrt((a @ a) * (b @ b)) + 1e-12))
 
 
 def whiten(x):
