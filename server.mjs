@@ -304,8 +304,12 @@ const byOriginal = (from, songs) => songs.length > 0 && !/^Split from (the|a) DJ
 // the song whose original it is, of those in the mix
 const mainOf = (from, songs) => songs.find((x) => from?.includes(x.title)) || songs[0];
 // a second of the original, on the clock of the DJ's file: where he plays it, or else where that song is on longest
-const inMix = (main, sec) => {
+const inMix = (main, sec, id) => {
   for (const b of main?.bits || []) if (b.at?.length && sec >= b.from && sec < b.to) return b.at[0][0] + (sec - b.from) / (b.speed || 1);
+  // else where the mix first sings the line the original has there, or the next one that the DJ kept
+  const mix = still(path.join(LIB, 'orig', id, 'mix-lyrics.json'), [], (x) => x.lines || []),
+    next = still(path.join(dir(id), 'lyrics.json'), [], (x) => x.lines || []).filter((l) => l.b > sec && l.t.length > 3);
+  for (const l of next.slice(0, 8)) for (const m of mix) if (m.t === l.t) return m.a;
   return [...(main?.at || [])].sort((a, b) => b[1] - b[0] - (a[1] - a[0]))[0]?.[0] ?? 0;
 };
 const parts = (id) => {
@@ -320,7 +324,7 @@ const parts = (id) => {
   const little = ['voices', 'sounds'].flatMap((k) =>
     read(path.join(LIB, 'orig', id, `little-${k}.json`), []).map((x) => ({ ...x, id: `${k}:${x.id}`, voice: k === 'voices' })),
   );
-  return { dur: s.dur, start: mix ? inMix(mainOf(from, songs), best(s)) : best(s), stems: s.stems, n: s.peaks, from, real, songs, swap, mix, little };
+  return { dur: s.dur, start: mix ? inMix(mainOf(from, songs), best(s), id) : best(s), stems: s.stems, n: s.peaks, from, real, songs, swap, mix, little };
 };
 function preview(q, r, id, u) {
   const d = dir(id),
@@ -661,7 +665,7 @@ const library = () => ({
   ready: ready().map((s) => {
     const { mix, more, dj } = inIt(s.id);
     // whole: what plays when the song is played, the DJ's own file or the stems, and from which second
-    return { ...s, mix, stems: s.stems + more, ...(dj ? { whole: 'mix', start: inMix(dj, s.start) } : { whole: 'song' }) };
+    return { ...s, mix, stems: s.stems + more, ...(dj ? { whole: 'mix', start: inMix(dj, s.start, s.id) } : { whole: 'song' }) };
   }),
   covers: Object.fromEntries(Object.entries(covers().songs).map(([k, c]) => [k, coverOf(c)])),
   ...found(),
