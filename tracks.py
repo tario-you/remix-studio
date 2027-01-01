@@ -196,12 +196,25 @@ class Shares:
         """what does not come back in the bars around; all of it where no part plays on"""
         return np.where(s.on[q][i:j, None], s.m.part(q, 1.6)[i:j] / (s.P[q][i:j] + 1e-12), 1)
 
-    def air(s, q, w):
+    def air(s, q, w, glides=False):
         def G(i, j):
             a, b = max(0, i - 60), min(s.T, j + 60)
-            return hiss(s.P[q][a:b], w)[i - a : j - a] * (F >= (150 if q == "other" else 300))
+            g = hiss(s.P[q][a:b], w)
+            if glides:  # a band of it that moves, or faint: whatever is new over several pitches at once, and stays for a moment
+                E = ndimage.median_filter(s.m.part(q, 1.6)[a:b] / (s.P[q][a:b] + 1e-12), (1, 9))
+                g = np.maximum(g, 1.2 * ndimage.percentile_filter(E, 40, (11, 1)))
+            return g[i - a : j - a] * (F >= (150 if q == "other" else 300))
 
         return G
+
+    def faint(s, y, at):
+        """is what was taken next to nothing of what is new and bright in these places?"""
+        new = took = 1e-12
+        for a, b in at:
+            i, j = int(a * 100), int(b * 100)
+            new += sum(s.m.part(q, 1.6)[i:j, F > 1000].sum() for q in LAYERS[:3])
+            took += L.spec(y[i * HOP : j * HOP].mean(1))[:, F > 1000].sum() if j - i > 4 else 0
+        return took < 0.2 * new
 
     def jumps(s):
         """bright chords over a tune: what jumps up while they sound"""
@@ -239,8 +252,12 @@ def shared(W, k, s):
     for x in sorted((x for x in snd if x["how"] in ORDER), key=lambda x: (ORDER[x["how"]], max(b - a for a, b in x["at"]))):
         t, y = name(x["t"]), got[x["id"]]
         if x["how"] == "hiss":
+            w = 15 if t in ("Crash", "Noise hit") else int(m.b) | 1
             for q in LAYERS[:3]:
-                y += s.take(q, s.air(q, 15 if t in ("Crash", "Noise hit") else int(m.b) | 1), x["at"])
+                y += s.take(q, s.air(q, w), x["at"])
+            if s.faint(y, x["at"]):
+                for q in LAYERS[:3]:
+                    y += s.take(q, s.air(q, w, True), x["at"])
         elif x["how"] == "riff":
             y += s.take("other", s.jumps(), x["at"])
         else:
@@ -293,7 +310,7 @@ def shared(W, k, s):
             got[i] += y * (g[i] / tot)[:, None]
     sung = V - sum((got[x["id"]] for x in voc), np.zeros_like(V))
     at = heard(sung, np.percentile(ndimage.uniform_filter1d((V**2).mean(1), int(0.05 * SR))[::HOP], 98) * 10**-4.5, 40, 8, 0.12, 0.2)
-    if at:
+    if at and power(sung) > mix * 10**-4.5:
         got["voice"], row["voice"] = sung * gate(at, n, 0.03, 0.06)[:, None], dict(id="voice", t="Singing", kind="voice", at=at)
     return got, row
 
