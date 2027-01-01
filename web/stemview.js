@@ -22,6 +22,15 @@ const PLAIN = {
     Bass: ['Bass', 'the low notes', 'bass'],
   };
 export const layer = (s) => ({ name: PLAIN[s]?.[0] || T[s].name, says: PLAIN[s]?.[1] || '', color: T[s].color });
+// the parts of a song in the mix: its own files, or, where the page's layers were split from that very song's original, those
+// layers (x: the song, from: what the page was split from, own: a file as a part, cut: the page's layers as parts)
+export const inside = (x, from, own, cut) => {
+  if (x.stems.length) return x.stems.map((r) => ({ ...own(r), inner: true }));
+  const its = `Split from the original recording: ${x.title} by ${(x.artist || '').split('/')[0]}`;
+  return x.artist && from?.startsWith(its)
+    ? cut.filter((c) => c.peaks.some((v) => v > 7)).map((c) => ({ ...c, inner: true, voice: c.name === 'Voice' }))
+    : [];
+};
 export const recording = (x) => {
   const [name, says, like] = FOUND[x.name] || [x.name, '', x.voice ? 'vocals' : 'other'];
   return { ...x, name, says, color: T[like].color, dur: x.sec };
