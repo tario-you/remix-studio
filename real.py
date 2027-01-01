@@ -6,7 +6,8 @@
 Reads the cards stems.py leaves in songs/_library/orig. Run again after a card changes.
 A mix of several songs also has orig/SONG/songs.json, every song heard in it: [{title, artist, at: [[from, to]...] in seconds of the
 mix, ways, proof, unit}]. unit is that song's folder under orig/SONG, 0 for orig/SONG itself. Its real stems come from its card,
-and what has none comes from orig/SONG/UNIT/split: the layers of its own recording, never of the mix."""
+and what has none comes from orig/SONG/UNIT/split: the layers of its own recording, never of the mix. self: true says that this
+file is that song, so the page's own layers are its parts."""
 
 import filecmp, json, os, shutil, subprocess, sys
 import numpy as np
@@ -100,6 +101,8 @@ def song(k, unit=None):
             out["from"] = "Split from the song itself." + (" Its real voice and instrumental are here too." if out["real"] else "")
         elif c.get("voice") == "subtract" and any(r["voice"] for r in out["real"]):
             out["from"] = f"{by}. The voice is the real recording."
+    elif any(x["stems"] or x.get("self") for x in songs or []):
+        out["from"] = "Split from the DJ mix. The songs in it have their own stems here."
     elif "DJ version" in (src.get("near") or ""):
         out["from"] = "Split from a DJ mix. Its original has not been found yet."
     else:
