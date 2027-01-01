@@ -4,7 +4,7 @@ import { layer, TINT, clock } from './stemview.js';
 const VOICE = '#f0b35a',
   COLOR = { shout: VOICE, effect: '#62b6e8', drums: '#e08a5f', bass: '#8d7be0', tune: '#6fbf8f', rest: '#8f9ba3', echo: '#9fc4c0' },
   ORDER = ['voice', 'echo', 'shout', 'effect', 'drums', 'bass', 'tune', 'rest'],
-  NO_WORDS = /\b(shouts?|chops?|voice|voices|vocal|vocals|choir|breath|laugh|scream|words not clear|hum|noise)\b|人声|切片/i,
+  NO_WORDS = /\b(shouts?|chops?|voice|voices|vocal|vocals|choir|breath|laugh|words not clear|hum)\b|人声|切片/i,
   same = (a, b) => {
     const w = (s) => new Set(s.toLowerCase().match(/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]|[\p{L}\p{N}']+/gu) || []),
       p = w(a),
