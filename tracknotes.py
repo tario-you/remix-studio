@@ -941,8 +941,14 @@ def holds(h):
     """do the notes fit the track better where they are than moved, both by half tones and by moments?"""
     if "hits" in h:
         return [q for q, (n, here, moved) in h["hits"].items() if here <= moved * 1.1 or here < 6]
+    if not h["n"]:
+        return False
     # the thump of a low note smears it over the next key too, so a bass has to beat that one only by a little
-    return h["n"] > 0 and h["pitch"] > max(h["pitch_moved"], h["pitch_far"] + 0.08 if "pitch_far" in h else h["pitch_moved"] + 0.08) and h["start"] > h["start_moved"]
+    lead = h["pitch"] - h.get("pitch_far", h["pitch_moved"])
+    if h["pitch"] > h["pitch_moved"] and lead > 0.08 and h["start"] > h["start_moved"]:
+        return True
+    # of a few notes that start softly, one move in ten fits by chance: there the pitch has to be plain, most of the time the track sounds
+    return h["n"] < 20 and h["pitch"] > 0.7 and h["pitch"] - h["pitch_moved"] > 0.2 and h["covers"] > 0.5
 
 
 def write(W, keys):
