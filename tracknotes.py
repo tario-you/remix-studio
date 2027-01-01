@@ -245,6 +245,7 @@ def words(W, files):
     for f in files:
         if os.path.exists(f[:-4] + "-mt.json"):
             continue
+        torch.cuda.empty_cache()  # four of these share the card
         x = torchaudio.functional.resample(torch.tensor(sf.read(f, dtype="f4")[0])[None], SR, sr).numpy()
         out = []
         for sh in (0, n // 2):
@@ -256,7 +257,7 @@ def words(W, files):
                 continue
             s = s[go]
             with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
-                tok, _ = m.inference_file(bsz=32, audio_segments=torch.from_numpy(s).cuda().unsqueeze(1))
+                tok, _ = m.inference_file(bsz=16, audio_segments=torch.from_numpy(s).cuda().unsqueeze(1))
             per = []
             for ch in range(m.task_manager.num_decoding_channels):
                 z = m.task_manager.detokenize_list_batches([t[:, ch, :] for t in tok], [n * i / sr for i in go], return_events=True)[0]
