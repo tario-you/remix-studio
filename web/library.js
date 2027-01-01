@@ -123,7 +123,9 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
   const choose = async (id) => {
     if (on && on.id !== id) halt();
     if (pick !== id) {
+      const old = pick;
       pick = id;
+      if (old && renew(S.first)) return; // whoever listens all day gets the new page between two songs
       opened = new Set();
       page = 'tracks';
     }
