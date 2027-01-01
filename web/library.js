@@ -49,6 +49,7 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
       pause();
       const all = part === whole(id) && !to;
       if (at == null && all) at = rest?.id === id ? rest.sec : (isReady(id)?.start ?? 0);
+      if (at < 0) at = 0;
       const src = `/api/songs/${id}/preview?part=${encodeURIComponent(part)}${at == null ? '' : `&at=${at.toFixed(3)}`}`,
         pad = all
           ? desk(`/api/songs/${id}/play`, at, { silent, level: setOf(id).of, loud: setOf(id).loud, split: (k, a, b) => decks[id]?.m.split(k, a, b) || [[k, a, b]] })
