@@ -10,7 +10,8 @@ split DIR  every mix into voice, drums, bass and other (DIR/parts), which add up
            whose bass that one takes for the tail of the kick. 0.15 s for each second of a mix. DIR/vl/KEY-voice.flac and KEY-lead.flac, if
            they are there, are used as the voice and as the voice in front
 fine DIR   the music of every mix in up to 53 instruments (DIR/fine), for the songs whose own band plays on under the DJ; weights mega.*
-rows DIR   a row in DIR/lists/KEY/little-sounds.json for all bass and music that none covers: under a song that DIR/under.json (the band.json of
+whose DIR  which proven songs play their own drums under the DJ, against the drums of the original (DIR/orig-drums/KEY-I.flac)
+rows DIR   a row in DIR/lists/KEY/little-sounds.json for all bass and music that none covers, and for a song's own drums: under a song that DIR/under.json (the band.json of
            sounds.py band) proves, one for its bass and for each of its instruments; else it goes with the row it sounds like, bar by bar
 make DIR   the tracks (DIR/out/KEY). A track takes its layer in its places. Where two share a layer: hiss goes to risers and crashes, what does
            not come back in the bars around to fills and stabs, and between two tunes the overtones of their notes decide, if
@@ -146,6 +147,38 @@ def under(W, k, T):
     return at
 
 
+def whose(W, k):
+    """are the drums under a proven song its own? They are laid over the drums of the original (DIR/orig-drums/KEY-I.flac), two seconds at a time: the
+    jumps in four bands, and as a measure of chance the same with the original moved 3.8 s. What is proven gets "drums" in DIR/under.json"""
+    edge = [(40, 150), (150, 800), (800, 3500), (3500, 12000)]
+
+    def jumps(f):
+        Z = abs(signal.stft(sound(f).mean(1), SR, "hann", 1024, 1024 - HOP)[2]) ** 2
+        e = np.sqrt(np.array([Z[int(a * 1024 / SR) : int(b * 1024 / SR) + 1].sum(0) for a, b in edge]).T)
+        return np.maximum(e - ndimage.uniform_filter1d(e, 15, axis=0), 0)
+
+    M, out = None, []
+    near = lambda x, y: float((x * y).sum() / np.sqrt((x**2).sum() * (y**2).sum() + 1e-12))
+    for u in (u for u in L.read(W + "/under.json", []) if u["k"] == k and os.path.exists(f"{W}/orig-drums/{k}-{u['i']}.flac")):
+        M, D, got = jumps(f"{W}/parts/{k}/drums.flac") if M is None else M, jumps(f"{W}/orig-drums/{k}-{u['i']}.flac"), []
+        for a, b, o, fit in u["runs"]:
+            x, t = M[int(a * 100) : int(b * 100)], o * 100 + np.arange(-30, (b - a) * 100 + 30) * u["speed"]
+            at = lambda by: np.array([np.interp(t + by, np.arange(len(D)), D[:, q], 0, 0) for q in range(4)]).T
+            y, z = at(0), at(377)
+            mid = max(range(60), key=lambda l: near(x[: len(y) - 60], y[l : l + len(x[: len(y) - 60])]))  # the run as a whole; each piece within 0.12 s of it
+            for i in range(0, len(x) - 50, 200) if fit >= 0.5 else ():
+                p = x[i : i + 200]
+                if p.sum() > 0.1 * 200 * M.sum() / len(M):
+                    got.append([max(near(p, w[i + l : i + l + len(p)]) for l in range(max(0, mid - 12), min(60, mid + 13)) if len(w) >= i + l + len(p)) for w in (y, z)])
+        if got:
+            m, by = np.median(got, 0)
+            out.append(f"{u['t']} {m:.2f}, by chance {by:.2f}" + (", its own" if m > 0.5 and m > by + 0.25 else ""))
+            J = L.read(W + "/under.json")
+            next(x for x in J if (x["k"], x["i"]) == (k, u["i"]))["drums"] = bool(m > 0.5 and m > by + 0.25)
+            L.write(W + "/under.json", J)
+    return f"{k} " + "; ".join(out)
+
+
 def rowsof(W, k):
     """the list of the mix k with a row for all bass and music that had none. What sounds like a row that is there goes with it"""
     m, J = L.Mix(W, k), L.read(f"{W}/lists/{k}/little-sounds.json", [])
@@ -171,7 +204,8 @@ def rowsof(W, k):
         J.append(dict(id=f"s{last}", t=t if not n else f"{t} {n + 1}", at=join(at), file=f"little/s{last}.flac", sure=0.6, new=True, **more))
         return J[-1]
 
-    for q in ("bass", "other"):
+    drums = {x["t"] for x in L.read(W + "/under.json", []) if x["k"] == k and x.get("drums")}
+    for q in ("drums", "bass", "other"):
         have = [x for x in J if what(x)[1] == q and not x.get("part")]
         on = np.zeros(m.T, bool)
         for x in have:
@@ -181,14 +215,14 @@ def rowsof(W, k):
         act = (y > tot - 27) & (y > least) & ~on
         act = ndimage.binary_closing(np.pad(act, 80), np.ones(80))[80:-80] & ~on
         act = ndimage.binary_dilation(act, np.ones(9)) & ~on
-        for t in sorted({t for t in song if t}):
+        for t in sorted({t for t in song if t and (q != "drums" or t in drums)}):
             sp = [(a, b) for a, b in L.spans(act & (song == t)) if b - a >= 12]
             if sum(b - a for a, b in sp) < 300:
                 continue
             for a, b in sp:
                 act[a:b] = False
-            if q == "bass":
-                add(f"{t}: bass", secs_(sp), layer="bass")
+            if q != "other":
+                add(f"{t}: {q}", secs_(sp), layer=q)
                 continue
             # its instruments, each where it is heard; the loudest has what is left
             free = np.zeros(m.T, bool)
@@ -214,7 +248,7 @@ def rowsof(W, k):
                     add(f"{t}: {n}", secs_(here), layer="other", part=lev[n][0])
             add(f"{t}: {loud[0] if loud else 'music'}", secs_(sp), layer="other")
         sp = [(a, b) for a, b in L.spans(act) if b - a >= 12]
-        if not sp:
+        if not sp or q == "drums":  # the DJ's drums are found and named by sounds.py
             continue
         if q == "bass":  # one bass line plays on through a mix
             own = next((x for x in have if name(x["t"]) == "Bass line"), None)
@@ -614,13 +648,13 @@ def put(W, k):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 3 or sys.argv[1] not in ("pack", "split", "fine", "rows", "make", "check", "put"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("pack", "split", "fine", "whose", "rows", "make", "check", "put"):
         sys.exit(__doc__)
     step, W, keys = globals()[{"rows": "rowsof"}.get(sys.argv[1], sys.argv[1])], os.path.abspath(sys.argv[2]), sys.argv[3:]
     if sys.argv[1] in ("pack", "split", "fine"):
         step(W, keys)
     else:
-        keys = keys or sorted(k for k in os.listdir(W + ("/parts" if step in (make, rowsof) else "/out")) if os.path.exists(f"{W}/parts/{k}/done") or step is put)
-        with ProcessPoolExecutor(1 if step is put else max(1, os.cpu_count() * 5 // 8)) as p:
+        keys = keys or sorted(k for k in os.listdir(W + ("/parts" if step in (make, rowsof, whose) else "/out")) if os.path.exists(f"{W}/parts/{k}/done") or step is put)
+        with ProcessPoolExecutor(1 if step in (put, whose) else max(1, os.cpu_count() * 5 // 8)) as p:
             for t in p.map(step, [W] * len(keys), keys):
                 print(t, flush=True)
