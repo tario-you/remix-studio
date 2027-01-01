@@ -8,14 +8,15 @@ gather DIR  the tracks of each mix (songs/KEY/tracks) and its list of them, take
 listen DIR  two models write down what they hear, on a computer with an NVIDIA card: Basic Pitch and YourMT3. The drums are split into kick,
             snare, toms and cymbals. Needs DIR/ymt3 (the YourMT3 space with its weights), DIR/msst and DIR/ck/drums.* (DrumSep by inagoy)
 write DIR   the notes (DIR/out/KEY.json) and how well they hold (DIR/out/KEY-check.json)
-learn DIR   how far to trust the models: made-up mixes whose notes are known (DIR/made) set the weights below; prints how many come out right
+learn DIR   how far to trust the models (DIR/trust.pkl, before write): made-up mixes whose notes are known, from madeup.py; prints how many of their
+            notes come out right
 put DIR     into songs/_library/orig/KEY/track-notes.json: {ID: {"notes": [[start, end, midi, loudness 0..1]]}, ID: {"hits": [[time, "kick",
             loudness]]}}, in seconds of the DJ's own file. "voice" is the singer
 A note is kept only if the sound itself has it: its pitch stands out from the ones beside it, and it starts when the note does. Nothing is moved
 to a grid."""
 
 import json, os, re, shutil, sys
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
 for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(v, "1")
@@ -38,7 +39,8 @@ def write_json(f, x):
 
 def what(x):
     t = re.sub(r"[ \d]+$", "", x["t"])
-    return "voice" if x["id"] == "voice" else "bass" if t == "Bass line" else "drums" if t in HITS else "tune" if t in TUNED else None
+    kind = None if t.startswith("Other ") else x.get("kind")
+    return "voice" if x["id"] == "voice" else "bass" if t == "Bass line" or kind == "bass" else "drums" if t in HITS else "tune" if t in TUNED or kind == "tune" else None
 
 
 def mixes(W, keys):
@@ -262,6 +264,31 @@ class Heard:
                 h.bp[r] = np.load(f + "-bp.npz")
                 h.bp[r] = {q: h.bp[r][q].astype("f4") for q in ("note", "onset", "ev")}
             h.mt[r] = read(f + "-mt.json")
+        h.f0 = h.swing() if m["kind"] == "bass" else None
+
+    def swing(h):
+        """how fast the wave of a bass repeats, for every row: many a bass has next to no root in its sound, only what rings above it"""
+        import librosa
+
+        f = f"{h.d}/{h.n}-f0.npy"
+        if not os.path.exists(f):
+            f0, on, _ = librosa.pyin(h.x, fmin=27.5, fmax=220, sr=SR, frame_length=3072, hop_length=HOP, resolution=0.2, n_thresholds=30)
+            np.save(f, 69 + 12 * np.log2(np.where(on, f0, np.nan) / 440))
+        return np.load(f)
+
+    def steady(h):
+        """the stretches where that stays on one pitch, cut where the sound swells again"""
+        w = 20 * np.log10(np.sqrt(np.convolve(h.x**2, np.ones(512) / 512, "same")[::HOP]) + 1e-5)
+        up = np.pad(w, (0, 3), mode="edge")[3:] - np.pad(w, (3, 0), mode="edge")[:-3]
+        p, out, i = h.f0, [], 0
+        while i < len(p):
+            j = i
+            while j < len(p) and not np.isnan(p[j]) and abs(p[j] - np.median(p[i : j + 1])) < 0.6 and not (j > i + 7 and up[j] > 6 and up[j] == up[max(0, j - 3) : j + 4].max()):
+                j += 1
+            if j - i >= 6:
+                out.append([i / FPS, j / FPS, float(np.median(p[i:j]))])
+            i = max(j, i + 1)
+        return out
 
     def off(h, t):
         return h.tune[np.clip(np.asarray(t).astype(int), 0, len(h.tune) - 1)]
@@ -282,6 +309,8 @@ class Heard:
                 a, b = max(0, a / k), b / k
                 if h.run(a) == r:
                     out.append([a, b, int(round(p + 0.5 * r - float(h.off(a)))), i, j, r])
+        if h.f0 is not None:
+            out += [[a, b, int(round(p - float(h.off(a)))), 0, 0, int(h.run(a))] for a, b, p in h.steady()]
         # the same note heard by both is one
         out.sort(key=lambda e: (e[2], e[0]))
         one = []
@@ -294,7 +323,7 @@ class Heard:
                 one.append(e + [[]])
                 one[-1][6].append(list(e))
         for q in one:
-            z = [e for e in q[6] if e[4]] or q[6]
+            z = [e for e in q[6] if e[4]] or [e for e in q[6] if e[3]] or q[6]
             q[0], q[1], q[4] = float(np.median([e[0] for e in z])), float(np.median([e[1] for e in z])), min(q[4], 2)
         return [q[:6] for q in one]
 
@@ -331,8 +360,13 @@ def facts(h, C):
                float(u[-8:].max() - u[:8].max()) / 10 if len(u) > 20 else 2, float(z["onset"][max(0, g - 4) : g + 5, max(0, w - 1) : w + 2].mean()) if z and 0 <= w < 88 and g < len(z["onset"]) else 0]
         around = np.abs(starts - a) < 1.5
         X.append([*new, on, held, i, j / 2, float(i and j), np.clip(v - max(lv(p - 1), lv(p + 1)), -10, 15) / 10, np.clip(rise, -5, 25) / 10, np.clip(v - top[s:e].mean() if s < n else -40, -40, 0) / 10,
-                  np.clip(v - loud, -50, 0) / 10, *(np.clip(v - lv(p - o), -20, 20) / 10 for o in (12, 19, 24)), np.clip(v - lv(p + 12), -20, 20) / 10, np.log(max(b - a, 0.03)), min(6, (abs(starts - a) < 0.04).sum()) / 3, (m - 60) / 12, said[around].mean()])
-    return np.nan_to_num(np.array(X, "f8").reshape(-1, 25)), Q
+                  np.clip(v - loud, -50, 0) / 10, *(np.clip(v - lv(p - o), -20, 20) / 10 for o in (12, 19, 24)), np.clip(v - lv(p + 12), -20, 20) / 10, np.log(max(b - a, 0.03)), min(6, (abs(starts - a) < 0.04).sum()) / 3, (m - 60) / 12, said[around].mean(), float((abs(h.f0[s : e + 1] - p) < 0.6).mean()) if h.f0 is not None and s < len(h.f0) else 0])
+    X = np.nan_to_num(np.array(X, "f8").reshape(-1, 26))
+    # Basic Pitch is less sure of some sounds than of others: a track's own plain notes say how sure it can be there
+    plain = (X[:, 13] > 1.2) & (X[:, 14] > 1.5) & (X[:, 15] > -0.15) & (X[:, 17] > 1.5) & (X[:, 10] > 0)
+    for j, usual in ((8, 0.84), (9, 0.6)):
+        X[:, j] = np.minimum(X[:, j] * usual / ((X[plain, j].sum() + 5 * usual) / (plain.sum() + 5)), 1.3)
+    return X, Q
 
 
 def life(h, Q, a, m, low):
@@ -462,7 +496,7 @@ def when(rise, t, kind, hop=220 / 44100):
 
 
 # the clearer the sound has it, the surer: facts that may only speak for a note. The first two are about its start
-FOR = [1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0]
+FOR = [1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 1]
 
 
 class Sure:
@@ -511,15 +545,13 @@ def like_real(a):
 
 
 def seen(a):
-    """the facts of one real mix: of its tunes, its basses and its hits"""
+    """the facts of one real mix: of its tunes and its basses"""
     W, k = a
     d, out = f"{W}/ears/{k}", {}
     for n, m in read(d + "/meta.json").items():
         if m["kind"] in ("tune", "bass"):
             h = Heard(d, n, m)
             out.setdefault(m["kind"], []).append(facts(h, h.notes())[0])
-        elif m["kind"] == "drums":
-            out.setdefault("drums", []).append(strikes(d, n)[1])
     return out
 
 
@@ -532,18 +564,18 @@ def learn(W, keys):
     with ProcessPoolExecutor(max(1, os.cpu_count() - 4)) as p:
         got, trust = list(p.map(lesson, [(W, k) for k in ks])), {}
         real = list(p.map(seen, [(W, k) for k in sorted(os.listdir(W + "/ears")) if k not in ks and os.path.exists(f"{W}/ears/{k}/done") and not os.path.exists(f"{W}/made/{k}.json")]))
-        real = {q: np.concatenate([x for r in real for x in r.get(q, [])] or [np.zeros((0, 1))]) for q in ("tune", "bass", "drums")}
-        for kind in ("tune", "bass", *KINDS):
-            g = [(i, *r[kind]) for i, r in enumerate(got)]
-            X, y, fold = np.concatenate([a[1] for a in g]), np.concatenate([a[2] for a in g]), np.concatenate([np.full(len(a[2]), a[0] % 6) for a in g])
+        real = {q: np.concatenate([x for r in real for x in r.get(q, [])] or [np.zeros((0, 1))]) for q in ("tune", "bass")}
+
+        def teach(kind):
+            g = [(i, *r[kind]) for i, r in enumerate(got) if kind in r]
+            X, y, fold = np.concatenate([a[1] for a in g]), np.concatenate([a[2] for a in g]), np.concatenate([np.full(len(a[2]), int(ks[a[0]][1:]) % 6) for a in g])
             total, n = sum(a[3] for a in g), len(y)
             if kind in ("tune", "bass"):  # YourMT3 knows the instruments of made-up mixes and is deaf to many a real synth: once more without it
                 deaf = X[X[:, 10] > 0].copy()
                 deaf[:, [11, 12, 24]] = 0
                 y, fold, X = np.r_[y, y[X[:, 10] > 0]], np.r_[fold, fold[X[:, 10] > 0]], np.concatenate([X, deaf])
             full, s, line = y.max(), np.zeros((len(y), int(y.max()) + 1)), []
-            other = real.get(kind, real["drums"])
-            w = like_real((X, other, fold)) if len(other) > 500 else np.ones(len(y))
+            w = p.submit(like_real, (X, real[kind], fold)).result() if len(real.get(kind, [])) > 500 else np.ones(len(y))
             for f, r in enumerate(p.map(judged, [(X, y, fold, w, f) for f in range(6)])):
                 s[fold == f] = r
             for c in np.arange(0.2, 0.96, 0.05):
@@ -551,16 +583,22 @@ def learn(W, keys):
                 much = lambda q: float(w[on & q].sum() / (w[on].sum() + 1e-9))
                 line.append([round(v, 3) for v in (float(c), much(y == full), float(w[on & (y == full)].sum() / w[y == full].sum()), much(y > 0))])
             best = next((q for q in line if q[1] >= GOOD), line[-1])
-            print(f"{kind}: {int(total)} known, a cut at {best[0]}: {best[1]:.0%} of those kept are right ({best[3]:.0%} have the right pitch), {best[2]:.0%} of those heard are found; heard at all {(y[:n] == full).sum() / total:.0%};", [tuple(q[:3]) for q in line[::3]], flush=True)
-            trust[kind] = (Sure(X, y, w), best[0])
+            say = f"{kind}: {int(total)} known, a cut at {best[0]}: {best[1]:.0%} of those kept are right ({best[3]:.0%} have the right pitch), {best[2]:.0%} of those heard are found; heard at all {(y[:n] == full).sum() / total:.0%}; {[tuple(q[:3]) for q in line[::3]]}"
+            model = p.submit(Sure, X, y, w)
             if kind in ("tune", "bass"):
                 at = np.cumsum([0] + [len(a[2]) for a in g])
-                e = np.sum(list(p.map(graded, [(*r["all"][kind][:3], s[i:j], best[0], r["all"][kind][3], kind == "bass") for r, i, j in zip(got, at, at[1:])])), 0)
-                print(f"   written down: {e[1] / e[0]:.0%} right in pitch and start, {e[3] / e[2]:.0%} of all found; {e[5] / e[4]:.0%} of the written time that pitch sounds, {e[7] / e[6]:.0%} of the sounding time is written", flush=True)
+                e = np.sum(list(p.map(graded, [(*r["all"][kind][:3], s[i:j], best[0], r["all"][kind][3], kind == "bass") for r, i, j in zip([r for r in got if kind in r], at, at[1:])])), 0)
+                say += f"\n   written down: {e[1] / e[0]:.0%} right in pitch and start, {e[3] / e[2]:.0%} of all found; {e[5] / e[4]:.0%} of the written time that pitch sounds, {e[7] / e[6]:.0%} of the sounding time is written"
+            return kind, (model.result(), best[0]), say
+
+        with ThreadPoolExecutor(7) as t:
+            for kind, model, say in t.map(teach, ("tune", "bass", *KINDS)):
+                trust[kind] = model
+                print(say, flush=True)
     for kind in ("tune", "bass"):
-        e = np.concatenate([r["late"][kind] for r in got])
+        e = np.concatenate([r["late"][kind] for r in got if kind in r["late"]])
         print(kind, "starts", np.percentile(e[:, 0] * 1000, (5, 25, 50, 75, 95)).round(), "ms after the true ones, ends", np.percentile(e[:, 1] * 1000, (5, 25, 50, 75, 95)).round())
-    e = {q: np.concatenate([r["late"][q] for r in got if len(r["late"][q])]) for q in KINDS}
+    e = {q: np.concatenate([r["late"][q] for r in got if len(r["late"].get(q, []))]) for q in KINDS}
     print("hits", {q: np.percentile(v * 1000, (5, 50, 95)).round().tolist() for q, v in e.items()}, "ms after")
     pickle.dump(trust, open(W + "/trust.pkl", "wb"))
 
@@ -570,11 +608,13 @@ def lesson(a):
     d, T, out = f"{W}/ears/{k}", read(f"{W}/made/{k}.json"), {"late": {}, "all": {}}
     meta = read(d + "/meta.json")
     for kind, name in (("tune", "other"), ("bass", "bass")):
+        if kind + "0" not in meta:
+            continue
         h = Heard(d, kind + "0", meta[kind + "0"])
         C = h.notes()
         X, Q = facts(h, C)
         t = np.array([[q[0], q[1], q[2] + T["cents"] / 100] for q in T[name]])
-        y, late, used = np.zeros(len(C)), [], set()
+        y, late = np.zeros(len(C)), []
         for i, c in enumerate(C):
             j = np.flatnonzero((abs(t[:, 0] - c[0]) < 0.06) & (abs(t[:, 2] - c[2] - h.off(c[0])) < 0.5))
             if len(j):
@@ -585,6 +625,8 @@ def lesson(a):
         out[kind] = (X, y, len({(round(q[0], 2), q[2]) for q in T[name]}))
         h.x = h.bp = h.mt = None
         out["late"][kind], out["all"][kind] = np.array(late).reshape(-1, 2), (h, C, Q, t.tolist())
+    if "drums0" not in meta:
+        return out
     times, X, M, rise = strikes(d, "drums0")
     for kind in KINDS:
         t = np.array([q[0] for q in T["drums"] if (q[1] if q[1] in KINDS else "other") == kind])
@@ -775,7 +817,7 @@ def twice(a, g, at):
 
 def proof_hits(rise, g, at, hop=220 / 44100):
     """how much louder the sound gets at the hits, in the pitches that kind of hit lives in, and the same hits moved by a moment"""
-    out, every = {}, 0
+    out = {}
     for kind, col in dict(kick=[0, 7], snare=[2, 3, 8], clap=[3, 4, 8], hat=[5, 9], other=[2, 6]).items():
         t = np.array([a for a, q, _ in g if q == kind])
         if len(t) < 3:
