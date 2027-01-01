@@ -81,6 +81,7 @@ export function model(d, { songs = [], little = [] }) {
     .map((r, i) => ({ ...r, top: Math.max(8, r.peaks ? top(r.peaks) : 0), i }))
     .sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || a.i - b.i);
   const colour = (l) => {
+      if (l.shout) return { c: COLOR.shout, who: l.shout }; // a sampled voice, not the song under it
       const i = songs.findIndex((x) => x.title === l.song),
         j = i >= 0 ? i : songs.findIndex((x) => (x.at || []).some(([a, b]) => (l.a + l.b) / 2 >= a && (l.a + l.b) / 2 < b));
       return j < 0 ? {} : { c: TINT[j % 8], who: songs[j].title };
