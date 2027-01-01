@@ -531,6 +531,15 @@ def make(W, k):
             os.remove(f"{o}/tracks/{f}")
     for i, y in z.items():
         sf.write(f"{o}/tracks/{i}.flac", y.astype("i2"), SR, subtype="PCM_16")
+    for r in [x for x in rows(W, k)[0] if x.get("part")]:  # an instrument nobody would miss goes with the loudest of its song
+        main = next((x for x in rows(W, k)[0] if x.get("layer") == "other" and not x.get("part") and x["t"].split(": ")[0] == r["t"].split(": ")[0]), None)
+        if main and mute(W, k, r | {"file": f"tracks/{r['id']}.flac"})["falls"] < 3 and abs(both := z[main["id"]] + z[r["id"]]).max() < 32767:
+            z[main["id"]] = both
+            sf.write(f"{o}/tracks/{main['id']}.flac", both.astype("i2"), SR, subtype="PCM_16")
+            os.remove(f"{o}/tracks/{r['id']}.flac")
+            del z[r["id"]]
+            f = f"{W}/lists/{k}/little-sounds.json"
+            L.write(f, [x for x in L.read(f) if x["id"] != r["id"]])
     for r in rows(W, k)[0]:  # a row that is new has no sound of its own on the page yet: its longest place, 15 s of it
         if r.get("new"):
             a, b = max(r["at"], key=lambda p: p[1] - p[0])
@@ -581,7 +590,7 @@ def put(W, k):
     f = f"{O}{k}/little-sounds.json"
     now, mine = L.read(f, []), [{a: b for a, b in x.items() if a != "new"} for x in L.read(f"{W}/lists/{k}/little-sounds.json", []) if x.get("new")]
     ids, cut = {x["id"]: x for x in now}, {r["id"]: r["at"] for r in J["tracks"]}
-    if any(cut.get(i, x["at"]) != x["at"] for i, x in ids.items() if i not in {y["id"] for y in mine}):
+    if any(cut.get(i, x["at"]) != x["at"] for i, x in ids.items() if i not in {y["id"] for y in mine} and not x.get("part")):
         return f"{k} left alone: its rows changed since"
     os.makedirs(d + "tracks", exist_ok=True)
     for x in mine:
@@ -591,8 +600,9 @@ def put(W, k):
             os.makedirs(d + "little", exist_ok=True)
             subprocess.run(["cp", f"{W}/out/{k}/{x['file']}", d + x["file"]], check=True)
             now.append(x)
-    if mine:
-        L.write(f, now)
+    gone = {x["id"] for x in now if x.get("part")} - set(cut)
+    if mine or gone:
+        L.write(f, [x for x in now if x["id"] not in gone])
     for r in J["tracks"]:
         subprocess.run(["cp", f"{W}/out/{k}/{r['file']}", f"{d}{r['file']}.part"], check=True)
         os.replace(f"{d}{r['file']}.part", d + r["file"])
