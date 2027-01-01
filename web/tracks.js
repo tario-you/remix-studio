@@ -31,8 +31,8 @@ export function model(d, { songs = [], little = [] }) {
     for (const { i, at } of [...mine].reverse()) paint(`song:${i}`, at);
     for (const { x, i, at } of mine)
       rows.push({ id: `song:${i}`, kind: 'voice', t: x.title, says: `${(x.artist || '').replaceAll('/', ', ')} · voice`, color: TINT[i % 8], at, src: voice });
-    if (!d.cut)
-      for (const x of little.filter((x) => x.voice)) {
+    // a shout without an audio track of its own yet is still in the voice, and is taken out of it here
+    for (const x of little.filter((x) => x.voice && !(d.cut && raw.some((r) => r.id === x.id.split(':')[1])))) {
         paint(x.id, inside(x.at));
         rows.push({ id: x.id, kind: 'shout', t: x.t, says: [x.from?.title, x.from?.artist].filter(Boolean).join(', '), color: COLOR.shout, at: inside(x.at), src: voice });
       }
