@@ -32,10 +32,10 @@ export function model(d, { songs = [], little = [] }) {
     },
     rows = [];
   // where a voice can be heard: a breath between two lines is no gap
-  const heard = (peaks) => {
+  const heard = (peaks, least = 3) => {
     const at = [];
     peaks.forEach((v, i) => {
-      if (v < 3) return;
+      if (v < least) return;
       const a = i / d.fine,
         last = at.at(-1);
       if (last && a - last[1] < 1) last[1] = a + 1 / d.fine;
@@ -44,6 +44,11 @@ export function model(d, { songs = [], little = [] }) {
     return inside(at.filter(([a, b]) => b - a > 0.1));
   };
   const inside = (at) => (at || []).map(([a, b]) => [Math.max(0, a), Math.min(b, d.dur)]).filter(([a, b]) => b > a);
+  // a place marked where its track holds no sound is left out
+  const loud = (id, at) => {
+    const p = d.cut && raw.find((r) => r.id === id.split(':').at(-1))?.peaks;
+    return inside(at).filter(([a, b]) => !p || p.slice(Math.floor(a * d.fine), Math.ceil(b * d.fine) + 1).some((v) => v > 1));
+  };
   if (voice) {
     const mine = songs.map((x, i) => ({ x, i, at: inside(x.at) })).filter(({ x, at }) => at.length && !(x.bits?.length && x.bits.every((b) => b.part === 'music')));
     for (const { i, at } of [...mine].reverse()) paint(`song:${i}`, at);
@@ -93,7 +98,7 @@ export function model(d, { songs = [], little = [] }) {
       t: left ? 'Other singing' : known?.t || x.t || plain?.name,
       says: from(known) || (left ? '' : plain?.says) || '',
       color: x === voice ? '#e0705f' : plain?.color || COLOR[x.kind],
-      at: x === voice && d.cut ? heard(own) : x.at && x.kind !== 'rest' ? inside(x.at) : null,
+      at: x.kind === 'rest' ? heard(own, 6) : x === voice && d.cut ? heard(own) : x.at ? loud(x.id, x.at) : null,
       peaks: own,
       notes: x === voice ? sings(x.id) : d.notes[x.id],
       spare: left || x.kind === 'rest',
@@ -104,7 +109,7 @@ export function model(d, { songs = [], little = [] }) {
     if (!rows.some((r) => r.id === x.id || (d.cut && r.id === x.id.split(':')[1])))
       rows.push({ id: x.id, kind: x.voice ? 'shout' : 'effect', t: x.t, says: from(x), color: x.voice ? COLOR.shout : COLOR.effect, at: inside(x.at), clip: x.file, notes: d.notes[x.id.split(':')[1]] });
   const show = rows
-    .filter((r) => r.clip || (r.kind === 'voice' && r.at ? r.at.length : top(r.peaks) > (r.spare ? 5 : 0))) // what is left over counts only when it can be heard
+    .filter((r) => r.clip || (r.at ? r.at.length : top(r.peaks) > (r.spare ? 5 : 0))) // what is left over counts only when it can be heard
     .map((r, i) => ({ ...r, top: Math.max(8, r.peaks ? top(r.peaks) : 0), i }))
     .sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || a.i - b.i);
   const colour = (l) => {
@@ -116,7 +121,7 @@ export function model(d, { songs = [], little = [] }) {
     sung = d.lines.map((l) => ({ ...l, ...colour(l) })),
     said = little
       .filter((x) => x.voice && !NO_WORDS.test(x.t))
-      .flatMap((x) => inside(x.at).map(([a, b]) => ({ a, b, t: x.t, c: COLOR.shout, who: x.from?.title || 'Shout' })))
+      .flatMap((x) => loud(x.id, x.at).map(([a, b]) => ({ a, b, t: x.t, c: COLOR.shout, who: x.from?.title || 'Shout' })))
       .filter((s) => !sung.some((l) => l.a < s.b && l.b > s.a && same(l.t, s.t)));
   return {
     dur: d.dur,
