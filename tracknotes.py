@@ -874,7 +874,7 @@ def one(a):
             if not g and m["kind"] == "tune":  # no model hears a tune of a second or two
                 for a, b in rows[i]["at"]:
                     x = h.x[int(a * SR) : int(b * SR)]
-                    if b - a < 4 and len(x) > SR / 2 and 10 * np.log10((x**2).mean() + 1e-12) > -40:
+                    if b - a < 4 and len(x) > SR / 2 and level(h.x, [(a, b)]) > FAINT:
                         g += [[a + e[0], min(b, a + e[1]), *e[2:]] for e in ringing(x, float(h.off(a)))]
                 g.sort()
             top = np.percentile([e[3] for e in g], 95) if g else 0
@@ -891,8 +891,14 @@ def one(a):
     return out, how
 
 
+FAINT = -40  # dB: what is quieter than this all along is what the split left behind
 STEPS = (-6, -5, -4, -3, -2, -1, 1, 2, 3, 4, 5, 6)
 MOVES = (-0.35, -0.23, -0.16, -0.11, -0.07, 0.07, 0.11, 0.16, 0.23, 0.35)
+
+
+def level(x, at):
+    """how loud a sound is in its places, in dB"""
+    return float(10 * np.log10((np.concatenate([x[int(a * SR) : int(b * SR)] for a, b in at] + [np.zeros(1)]) ** 2).mean() + 1e-12))
 
 
 def proof(h, g, at):
@@ -948,6 +954,7 @@ def proof(h, g, at):
         start_moved=round(max(move.values()), 2),
         best_ms=max(fine, key=fine.get),
         covers=round(float(loud[on & play].sum() / (loud[play].sum() + 1e-9)), 2),
+        db=round(level(h.x, at)),
     )
 
 
@@ -1002,7 +1009,7 @@ def holds(h):
     if h["pitch"] > h["pitch_moved"] and lead > 0.08 and h["start"] > h["start_moved"]:
         return True
     # of a few notes that start softly, one move in ten fits by chance: there the pitch has to be plain, most of the time the track sounds
-    return h["n"] < 20 and h["pitch"] > 0.7 and h["pitch"] - h["pitch_moved"] > 0.2 and h["covers"] > 0.5
+    return h["n"] < 20 and h["pitch"] > 0.7 and h["pitch"] - h["pitch_moved"] > 0.2 and h["covers"] > 0.5 and h["db"] > FAINT
 
 
 def write(W, keys):
