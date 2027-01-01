@@ -300,6 +300,14 @@ const djs = (id) => {
     f = path.join(LIB, 'src', path.basename(c.file || '-'));
   return fs.existsSync(f) ? { f, sec: c.sec } : null;
 };
+const byOriginal = (from, songs) => songs.length > 0 && !/^Split from (the|a) DJ mix/.test(from);
+// the song whose original it is, of those in the mix
+const mainOf = (from, songs) => songs.find((x) => from?.includes(x.title)) || songs[0];
+// a second of the original, on the clock of the DJ's file: where he plays it, or else where that song is on longest
+const inMix = (main, sec) => {
+  for (const b of main?.bits || []) if (b.at?.length && sec >= b.from && sec < b.to) return b.at[0][0] + (sec - b.from) / (b.speed || 1);
+  return [...(main?.at || [])].sort((a, b) => b[1] - b[0] - (a[1] - a[0]))[0]?.[0] ?? 0;
+};
 const parts = (id) => {
   const d = dir(id),
     s = read(path.join(d, 'song.json'), null);
@@ -307,12 +315,12 @@ const parts = (id) => {
   const { from, real = [], songs = [], swap } = read(path.join(d, 'stems.json'), {}),
     c = covers().inside;
   for (const x of songs) x.cover = coverOf(c[`${x.title}|${x.artist}`]);
-  const mix = songs.length && !/^Split from (the|a) DJ mix/.test(from) ? djs(id)?.sec : 0; // else what plays is the mix itself
+  const mix = byOriginal(from, songs) ? djs(id)?.sec : 0; // else what plays is the mix itself
   // the shouts, chops and effects a DJ lays over the songs, each cut out: [{id, t, at: [[from, to]...] in the mix, file, from}]
   const little = ['voices', 'sounds'].flatMap((k) =>
     read(path.join(LIB, 'orig', id, `little-${k}.json`), []).map((x) => ({ ...x, id: `${k}:${x.id}`, voice: k === 'voices' })),
   );
-  return { dur: s.dur, start: best(s), stems: s.stems, n: s.peaks, from, real, songs, swap, mix, little };
+  return { dur: s.dur, start: mix ? inMix(mainOf(from, songs), best(s)) : best(s), stems: s.stems, n: s.peaks, from, real, songs, swap, mix, little };
 };
 function preview(q, r, id, u) {
   const d = dir(id),
@@ -344,6 +352,162 @@ function preview(q, r, id, u) {
   r.writeHead(200, { 'content-type': whole ? 'audio/wav' : 'audio/mpeg', 'cache-control': 'no-store' });
   p.stdout.pipe(r);
 }
+// ---- the tracks of a song, each a file as long as the song. Together they are what is heard, to the sample, so turning
+// one off takes out just that. A DJ mix has those cut from the DJ's file, any other song its split layers.
+const KIND = { vocals: 'voice', air: 'echo', drums: 'drums', bass: 'bass' };
+const tracks = (id) => {
+  const d = dir(id),
+    { dur, stems, mix } = parts(id),
+    { dur: sec, tracks: cut = [] } = still(path.join(LIB, 'orig', id, 'tracks.json'), {}),
+    own = cut.map((x) => ({ ...x, f: path.join(d, 'tracks', path.basename(x.file)) }));
+  if (own.length && own.every((x) => fs.existsSync(x.f))) return { dur: sec, cut: true, tracks: own };
+  if (mix) return { dur: mix, tracks: [{ id: 'mix', t: 'The whole mix', kind: 'rest', f: djs(id).f }] };
+  return {
+    dur,
+    tracks: stems.map((s, i) => {
+      const f = path.join(d, `${s}.pcm`);
+      return { id: s, kind: KIND[s] || 'tune', i, f: fs.existsSync(f) ? f : path.join(d, `${s}.flac`) };
+    }),
+  };
+};
+const RAW = ['-f', 's16le', '-ar', '44100', '-ac', '2'],
+  AT_ONCE = 10; // tracks in one stream
+// all of them side by side from a second on, for the page to turn up and down
+function playTracks(r, id, u) {
+  const { dur, tracks: all } = tracks(id),
+    g = Math.max(0, +u.searchParams.get('g') || 0),
+    t = all.slice(g * AT_ONCE, (g + 1) * AT_ONCE),
+    at = Math.max(0, Math.min(+u.searchParams.get('at') || 0, dur - 0.2)),
+    ins = t.flatMap((x) => [...(x.f.endsWith('.pcm') ? RAW : []), '-ss', at.toFixed(3), '-i', x.f]),
+    same = t.map((_, i) => `[${i}:a:0]aresample=44100,aformat=sample_fmts=s16:channel_layouts=stereo,apad[a${i}]`),
+    join = `${t.map((_, i) => `[a${i}]`).join('')}${t.length > 1 ? `amerge=inputs=${t.length}` : 'anull'}[o]`;
+  if (!t.length) throw new Error('No such tracks');
+  const p = spawn(
+    'ffmpeg',
+    ['-v', 'error', '-nostdin', ...ins, '-filter_complex', [...same, join].join(';'), '-map', '[o]', '-t', (dur - at).toFixed(3)].concat(
+      ['-f', 's16le', '-c:a', 'pcm_s16le', '-'],
+    ),
+    { stdio: ['ignore', 'pipe', 'inherit'] },
+  );
+  p.on('error', () => r.destroy());
+  r.on('close', () => p.kill('SIGKILL'));
+  r.writeHead(200, {
+    'content-type': 'application/octet-stream',
+    'cache-control': 'no-store',
+    'x-tracks': t.map((x) => encodeURIComponent(x.id)).join(' '),
+    'x-groups': Math.ceil(all.length / AT_ONCE),
+  });
+  p.stdout.pipe(r);
+}
+// how loud each track is, 25 times a second, 0 to 255. Read once, then kept beside the tracks.
+const FINE = 25,
+  loudness = new Map();
+const loudOf = (f) =>
+  new Promise((ok) => {
+    const p = spawn('ffmpeg', ['-v', 'error', '-nostdin', '-i', f, '-ac', '1', '-ar', '4000', '-f', 's16le', '-'], {
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }),
+      all = [];
+    p.stdout.on('data', (b) => all.push(b));
+    p.on('error', () => ok(''));
+    p.on('close', () => {
+      const b = Buffer.concat(all),
+        step = 4000 / FINE,
+        o = Buffer.alloc(Math.ceil(b.length / 2 / step));
+      for (let i = 0; i * 2 + 1 < b.length; i++) {
+        const v = Math.abs(b.readInt16LE(i * 2)) >> 7,
+          k = Math.floor(i / step);
+        if (v > o[k]) o[k] = Math.min(255, v);
+      }
+      ok(o.toString('base64'));
+    });
+  });
+async function loud(id, all) {
+  const d = dir(id),
+    key = all.map((x) => `${x.id} ${fs.statSync(x.f, { throwIfNoEntry: false })?.mtimeMs}`).join('|'),
+    f = path.join(LIB, 'orig', id, 'loud.json');
+  if (all[0]?.i != null) {
+    // the split layers were measured when the song came in, 100 times a second
+    const b = fs.readFileSync(path.join(d, 'peaks.bin')),
+      n = Math.floor(b.length / all.length);
+    return Object.fromEntries(
+      all.map((x) => {
+        const o = Buffer.alloc(Math.ceil(n / 4));
+        for (let i = 0; i < n; i++) o[i >> 2] = Math.max(o[i >> 2], b[x.i * n + i]);
+        return [x.id, o.toString('base64')];
+      }),
+    );
+  }
+  const kept = still(f, {});
+  if (kept.key === key) return kept.of;
+  if (!loudness.has(key))
+    loudness.set(
+      key,
+      (async () => {
+        const of = {},
+          left = [...all];
+        await Promise.all([0, 1, 2].map(async () => { for (let x; (x = left.shift()); ) of[x.id] = await loudOf(x.f); }));
+        fs.writeFileSync(`${f}.part`, JSON.stringify({ key, of }));
+        fs.renameSync(`${f}.part`, f);
+        return of;
+      })().finally(() => loudness.delete(key)),
+    );
+  return loudness.get(key);
+}
+// every note of every track: [start, end, pitch, loudness] and hits [time, drum, loudness], in seconds
+const notesOf = (id, cut) => {
+  if (cut) return still(path.join(LIB, 'orig', id, 'track-notes.json'), {});
+  const d = dir(id),
+    { t0, bpm } = read(path.join(d, 'song.json'), {}),
+    bar = 240 / bpm;
+  return Object.fromEntries(
+    Object.entries(read(path.join(d, 'notes.json'), {})).map(([k, l]) => [
+      k,
+      { notes: l.map(([a, n, m, v]) => [+(t0 + a * bar).toFixed(3), +(t0 + (a + n) * bar).toFixed(3), Math.round(m), v]) },
+    ]),
+  );
+};
+// all that is sung and said, on the clock of what plays
+const wordsOf = (id) => {
+  const { lines } = still(path.join(LIB, 'orig', id, 'mix-lyrics.json'), {});
+  if (lines) return lines;
+  const { from, songs = [] } = read(path.join(dir(id), 'stems.json'), {}),
+    l = read(path.join(dir(id), 'lyrics.json'), {}).lines || [];
+  if (!byOriginal(from, songs)) return l.map(({ a, b, t, h }) => ({ a, b, t, h }));
+  // these are on the clock of the original, so each goes to where the DJ plays it
+  const main = mainOf(from, songs);
+  return (main.bits || [])
+    .filter((x) => x.part !== 'music')
+    .flatMap(({ from, to, speed = 1, at = [] }) =>
+      at.flatMap(([s]) =>
+        l
+          .filter((x) => x.b > from + 0.3 && x.a < to - 0.3)
+          .map((x) => ({
+            a: +(s + (Math.max(x.a, from) - from) / speed).toFixed(2),
+            b: +(s + (Math.min(x.b, to) - from) / speed).toFixed(2),
+            t: x.t,
+            h: x.h,
+            song: main.title,
+          })),
+      ),
+    )
+    .sort((a, b) => a.a - b.a);
+};
+const deskOf = async (id) => {
+  const { dur, cut, tracks: all } = tracks(id),
+    peaks = await loud(id, all);
+  return {
+    dur,
+    cut,
+    fine: FINE,
+    tracks: all.map(({ id, t, kind, at }) => ({ id, t, kind, at, peaks: peaks[id] })),
+    notes: notesOf(id, cut),
+    lines: wordsOf(id),
+  };
+};
+// changes when any of these does, so an open page reads them again
+const stamp = (id) =>
+  ['tracks', 'track-notes', 'mix-lyrics'].map((k) => fs.statSync(path.join(LIB, 'orig', id, `${k}.json`), { throwIfNoEntry: false })?.mtimeMs || 0).join();
 // Songs split on another machine arrive packed, at a third of the size, and are unpacked the first time they are opened.
 const opening = new Map();
 const unpack = (d) => {
@@ -483,8 +647,9 @@ const coverOf = (c) => (c ? `/songs/_library/covers/${c.file}` : undefined);
 // how many songs a mix is made of, and how many stems there are to hear beside the split layers: those of the songs in it,
 // and the real recordings, where a real voice stands in for the split one
 const inIt = (id) =>
-  still(path.join(SONGS, id, 'stems.json'), { mix: 0, more: 0 }, ({ songs = [], real = [] }) => ({
+  still(path.join(SONGS, id, 'stems.json'), { mix: 0, more: 0 }, ({ from, songs = [], real = [] }) => ({
     mix: songs.length,
+    dj: byOriginal(from, songs) ? mainOf(from, songs) : null,
     more:
       songs.reduce((n, x) => n + x.stems.length, 0) + real.length - (real.some((x) => x.voice && x.name === 'Voice') ? 1 : 0),
   }));
@@ -494,8 +659,9 @@ const library = () => ({
   code: code(),
   lists: lists(),
   ready: ready().map((s) => {
-    const { mix, more } = inIt(s.id);
-    return { ...s, mix, stems: s.stems + more };
+    const { mix, more, dj } = inIt(s.id);
+    // whole: what plays when the song is played, the DJ's own file or the stems, and from which second
+    return { ...s, mix, stems: s.stems + more, ...(dj ? { whole: 'mix', start: inMix(dj, s.start) } : { whole: 'song' }) };
   }),
   covers: Object.fromEntries(Object.entries(covers().songs).map(([k, c]) => [k, coverOf(c)])),
   ...found(),
@@ -667,7 +833,9 @@ http
         }
         if (a === 'songs' && act === 'stretch' && q.method === 'POST') return stretch(r, id, u);
         if (a === 'songs' && act === 'tune' && q.method === 'POST') return await tune(q, r, id);
-        if (a === 'songs' && act === 'stems') return J(r, parts(id));
+        if (a === 'songs' && act === 'stems') return J(r, { ...parts(id), stamp: stamp(id) });
+        if (a === 'songs' && act === 'tracks') return J(r, await deskOf(id));
+        if (a === 'songs' && act === 'play') return playTracks(r, id, u);
         if (a === 'songs' && act === 'preview') return preview(q, r, id, u);
         if (a === 'songs' && act === 'voice' && q.method === 'POST')
           return (voice(id, u.searchParams.get('use')), J(r, { ok: 1 }));

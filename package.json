@@ -1,7 +1,7 @@
 {
   "name": "tiktok-dj-mix",
   "version": "0.1.0",
-  "description": "Make TikTok and Douyin style DJ remixes you can see and edit, FL Studio style.",
+  "description": "Reverse-engineer songs and TikTok and Douyin DJ mixes: every stem, sample, word and note on a track of its own.",
   "type": "module",
   "private": true,
   "license": "MIT",

@@ -140,7 +140,7 @@ export const begins = (x) => {
     i = p.findIndex((v) => v > top * 0.3);
   return i > 0 ? Math.max(0, (i / p.length) * x.dur - 0.3) : 0;
 };
-const TINT = ['#e0705f', '#5fa8d3', '#d9a24b', '#6fbf8f', '#8d7be0', '#d77fb4', '#7fb8b0', '#c4b454'];
+export const TINT = ['#e0705f', '#5fa8d3', '#d9a24b', '#6fbf8f', '#8d7be0', '#d77fb4', '#7fb8b0', '#c4b454'];
 // The songs a DJ mix is made of: a strip that shows when each is heard, then one card a song, which opens to its stems.
 // With bits, the exact pieces of the original the DJ took, its stems play just that piece, round and round.
 // s: { songs, dur (of the mix), open: Set of the open ones, flip(i), row(stem, bit), hear(sec), pick(song, n) }
