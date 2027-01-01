@@ -380,6 +380,15 @@ class Heard:
         for q in one:
             z = [e for e in q[6] if e[4]] or [e for e in q[6] if e[3]] or q[6]
             q[0], q[1], q[4] = float(np.median([e[0] for e in z])), float(np.median([e[1] for e in z])), min(q[4], 2)
+        if h.f0 is not None:  # of a bass with no root the octave above it is heard, or the fifth above that, so what lies below each is looked at too
+            have = {}
+            for q in one:
+                have.setdefault(q[2], []).append(q[0])
+            for d in (12, 19):
+                for q in list(one):
+                    if q[2] - d >= LOW + 2 and not any(abs(t - q[0]) < 0.075 for t in have.get(q[2] - d, [])):
+                        have.setdefault(q[2] - d, []).append(q[0])
+                        one.append([*q[:2], q[2] - d, 0, 0, q[5]])
         return [q[:6] for q in one]
 
 
@@ -442,9 +451,13 @@ def facts(h, C):
                 (m - 60) / 12,
                 said[around].mean(),
                 float((abs(h.f0[s : e + 1] - p) < 0.6).mean()) if h.f0 is not None and s < len(h.f0) else 0,
+                # what rings at 3 and 5 times the octave below, but not above this pitch; and the same of this pitch and the octave above
+                np.clip(max(lv(p + 7), lv(p + 16)) - max(v, lv(p + 12)), -30, 10) / 10,
+                np.clip(max(lv(p + 19), lv(p + 28)) - max(lv(p + 12), lv(p + 24)), -20, 20) / 10,
+                np.clip(max(lv(p - 7), lv(p + 5)) - max(v, lv(p + 12)), -30, 10) / 10,  # twice and four times what this may be three times of
             ]
         )
-    X = np.nan_to_num(np.array(X, "f8").reshape(-1, 26))
+    X = np.nan_to_num(np.array(X, "f8").reshape(-1, 29))
     # Basic Pitch is less sure of some sounds than of others: a track's own plain notes say how sure it can be there
     plain = (X[:, 13] > 1.2) & (X[:, 14] > 1.5) & (X[:, 15] > -0.15) & (X[:, 17] > 1.5) & (X[:, 10] > 0)
     for j, usual in ((8, 0.84), (9, 0.6)):
@@ -526,6 +539,7 @@ def graded(a):
         sum(both(x, t) for x in r),
         sum(y[1] - y[0] for y in t),
         sum(both(y, r) for y in t),
+        sum(any(abs(x[0] - y[0]) < 0.06 and abs(abs(x[2] - y[2]) - 12) < 0.5 for y in t) and not any(same(x, y) for y in t) for x in r),
     ]
 
 
@@ -588,7 +602,7 @@ def when(rise, t, kind, hop=220 / 44100):
 
 
 # the clearer the sound has it, the surer: facts that may only speak for a note. The first two are about its start
-FOR = [1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 1]
+FOR = [1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 1, -1, 0, -1]
 
 
 class Sure:
@@ -655,9 +669,7 @@ def learn(W, keys):
     ks = [k[:-5] for k in ks if os.path.exists(f"{W}/ears/{k[:-5]}/done")]
     with ProcessPoolExecutor(max(1, os.cpu_count() - 4)) as p:
         got, trust = list(p.map(lesson, [(W, k) for k in ks])), {}
-        real = list(
-            p.map(seen, [(W, k) for k in sorted(os.listdir(W + "/ears")) if k not in ks and os.path.exists(f"{W}/ears/{k}/done") and not os.path.exists(f"{W}/made/{k}.json")])
-        )
+        real = list(p.map(seen, [(W, k) for k in sorted(os.listdir(W + "/ears")) if k not in ks and not os.path.exists(f"{W}/made/{k}.json") and heard(W, k)]))
         real = {q: np.concatenate([x for r in real for x in r.get(q, [])] or [np.zeros((0, 1))]) for q in ("tune", "bass")}
 
         def teach(kind):
@@ -685,7 +697,7 @@ def learn(W, keys):
                     list(p.map(graded, [(*r["all"][kind][:3], s[i:j], best[0], r["all"][kind][3], kind == "bass") for r, i, j in zip([r for r in got if kind in r], at, at[1:])])),
                     0,
                 )
-                say += f"\n   written down: {e[1] / e[0]:.0%} right in pitch and start, {e[3] / e[2]:.0%} of all found; {e[5] / e[4]:.0%} of the written time that pitch sounds, {e[7] / e[6]:.0%} of the sounding time is written"
+                say += f"\n   written down: {e[1] / e[0]:.0%} right in pitch and start, {e[8] / e[0]:.1%} an octave off, {e[3] / e[2]:.0%} of all found; {e[5] / e[4]:.0%} of the written time that pitch sounds, {e[7] / e[6]:.0%} of the sounding time is written"
             return kind, (model.result(), best[0]), say
 
         with ThreadPoolExecutor(7) as t:
