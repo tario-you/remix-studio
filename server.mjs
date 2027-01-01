@@ -303,14 +303,28 @@ const djs = (id) => {
 const byOriginal = (from, songs) => songs.length > 0 && !/^Split from (the|a) DJ mix/.test(from);
 // the song whose original it is, of those in the mix
 const mainOf = (from, songs) => songs.find((x) => from?.includes(x.title)) || songs[0];
-// a second of the original, on the clock of the DJ's file: where he plays it, or else where that song is on longest
+// a second of the original, on the clock of the DJ's file: where he plays it, or else where the mix is fullest
 const inMix = (main, sec, id) => {
   for (const b of main?.bits || []) if (b.at?.length && sec >= b.from && sec < b.to) return b.at[0][0] + (sec - b.from) / (b.speed || 1);
   // else where the mix first sings the line the original has there, or the next one that the DJ kept
   const { lines: mix = [] } = still(path.join(LIB, 'orig', id, 'mix-lyrics.json'), {}),
     { lines = [] } = still(path.join(dir(id), 'lyrics.json'), {});
   for (const l of lines.filter((l) => l.b > sec && l.t.length > 3).slice(0, 8)) for (const m of mix) if (m.t === l.t) return m.a;
-  return [...(main?.at || [])].sort((a, b) => b[1] - b[0] - (a[1] - a[0]))[0]?.[0] ?? 0;
+  return full(id) ?? [...(main?.at || [])].sort((a, b) => b[1] - b[0] - (a[1] - a[0]))[0]?.[0] ?? 0;
+};
+// else the second from which most of its tracks play for a while: where the DJ lets everything in
+const fullest = new Map();
+const full = (id) => {
+  const f = path.join(LIB, 'orig', id, 'tracks.json'),
+    at = fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs;
+  if (!at) return;
+  if (fullest.get(id)?.at !== at) {
+    const on = (read(f, {}).tracks || []).filter((t) => t.id !== 'rest').flatMap((t) => t.at),
+      much = (s) => on.reduce((n, [a, b]) => n + Math.max(0, Math.min(b, s + 16) - Math.max(a, s)), 0),
+      all = [...new Set(on.map(([a]) => a))].map((s) => [much(s), s]).sort(([m, s], [n, t]) => n - m || s - t);
+    fullest.set(id, { at, is: all[0]?.[1] });
+  }
+  return fullest.get(id).is;
 };
 const parts = (id) => {
   const d = dir(id),
