@@ -30,13 +30,12 @@ import little, sounds as L
 SR, HOP, N, F, S, O = L.SR, L.HOP, L.N, L.F, L.S, L.O
 LAYERS = ("drums", "bass", "other", "voice")
 # what a row of little-sounds.json is, by its name: its kind on the page, and how it is taken. A name that is not here was placed by hand
-BY = {"Beat": ("drums", "drums"), "Bass line": ("bass", "bass")}
+BY = dict.fromkeys(("Beat", "Kick only", "Half-time beat", "Hats only", "Claps only", "Claps and hats", "Kick and claps"), ("drums", "drums")) | {"Bass line": ("bass", "bass"), "Bouncing bass": ("bass", "bass")}
 BY |= dict.fromkeys(("Lead melody", "Synth chords", "Music loop", "Plucked melody", "Piano", "Guitar", "Brass", "Flute", "Bells", "Melody"), ("tune", "other"))
-BY |= dict.fromkeys(("Riser", "Quick riser", "Crash", "Whoosh", "Sweep", "Falling whoosh", "Rising whoosh", "Noise hit", "Reverse cymbal"), ("effect", "hiss"))
-BY |= dict.fromkeys(("Drum fill", "Drum roll", "Hit", "Low hit", "Boom", "Big boom", "Bass roll"), ("drums", "hits"))
+BY |= dict.fromkeys(("Riser", "Quick riser", "Crash", "Whoosh", "Sweep", "Falling whoosh", "Rising whoosh", "Noise hit", "Reverse cymbal", "Rising sweep", "Falling sweep"), ("effect", "hiss"))
+BY |= dict.fromkeys(("Drum fill", "Drum roll", "Hit", "Low hit", "Boom", "Big boom", "Snare roll", "Kick roll", "Clap roll"), ("drums", "hits"))
 BY |= dict.fromkeys(("Bright stab", "Synth stab", "Off-beat stab", "Short hit", "Fast plucks", "Stutter"), ("effect", "stab"))
 BY |= dict.fromkeys(("Synth chord", "Synth swell"), ("tune", "stab")) | {"Bright synth riff": ("tune", "riff")}
-BY |= dict.fromkeys(("Silence", "No drums", "Drop"), ("none", "none"))  # a moment, not a sound
 ORDER = {"hiss": 0, "heard": 1, "hits": 1, "stab": 1, "riff": 2}  # who takes first; of the same, the shorter
 name = lambda t: t.rstrip("0123456789").strip()
 db = lambda p: float(10 * np.log10(p + 1e-12))
@@ -384,11 +383,12 @@ class Shares:
 
 def what(x):
     """a row's kind on the page, and how it is taken: by its name, or as it says itself. "how" is the layer it plays on in ("drums", "bass", "other"),
-    or "hits", "hiss", "stab", "riff" or "heard" for what sounds on top; "layer" alone means it plays on there. "none" has no file: it names a moment"""
+    or "hits", "hiss", "stab", "riff" or "heard" for what sounds on top; "layer" alone means it plays on there. A row with "mark" has no sound of its
+    own, so no file ("none"): it says what happens there"""
     kind, by = BY.get(name(x["t"]), ("", ""))
-    how = x.get("how") or x.get("layer") or by
+    how = x.get("how") or x.get("layer") or ("none" if x.get("mark") else by)
     if not how:
-        how = "drums" if re.search(r"(?i)\b(beat|break|groove)\b", x["t"]) else "none" if x.get("mark") else "heard"
+        how = "drums" if re.search(r"(?i)\b(beat|break|groove)\b", x["t"]) else "heard"
     return ("drums" if how == "hits" and x.get("layer") != "bass" else {"drums": "drums", "bass": "bass", "hits": "bass", "other": "tune", "none": "none"}.get(how) or kind or "effect"), how
 
 
@@ -421,7 +421,7 @@ def shared(W, k, s):
             y += s.take("other", s.jumps(), x["at"])
         else:
             least = lo.get(x["t"], 0) or (150 if x["how"] == "stab" else 0)
-            for q in {"heard": LAYERS[:3], "stab": ("other",), "hits": ("bass",) if x.get("layer") == "bass" or t == "Bass roll" else ("drums", "bass") if "fill" not in t and "roll" not in t else ("drums",)}[x["how"]]:
+            for q in {"heard": LAYERS[:3], "stab": ("other",), "hits": ("bass",) if x.get("layer") == "bass" else ("drums", "bass") if "fill" not in t and "roll" not in t else ("drums",)}[x["how"]]:
                 y += s.take(q, lambda i, j: s.new(q, i, j) * (F > least), x["at"])
     # the parts that play on have the rest of their layer in their places
     notes = told(L.read(f"{W}/lists/{k}/track-notes.json"))
