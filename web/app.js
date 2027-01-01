@@ -485,8 +485,7 @@ async function addSong(f) {
     const m = all.match(/^OK (\S+)/m);
     if (!m) throw new Error(all.match(/^ERR (.*)/m)?.[1] || 'That song could not be added');
     say('');
-    await open(m[1]);
-    save();
+    library.show(m[1]);
   } catch (e) {
     say(e.message);
     setTimeout(() => say(''), 5000);
@@ -1798,9 +1797,9 @@ function frame() {
   cx.setTransform(d, 0, 0, d, 0, 0);
   overlay(cx, S, L);
 }
-const all = await J('/api/songs');
-if (all.length) await open(q.get('song') && all.some((s) => s.id === q.get('song')) ? q.get('song') : all[0].id);
-if (!all.length || sessionStorage.getItem('song')) library.show(); // the second: the page took new code by itself
+// the songs come first; a remix opens from the song it is made of (or from ?remix=ID)
+if (q.get('remix')) await open(q.get('remix'));
+else await library.show(q.get('song'));
 requestAnimationFrame(frame);
 window.studio = {
   example,

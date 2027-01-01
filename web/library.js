@@ -1,6 +1,8 @@
 // The songs: what is hot, what he likes, and all that can be remixed. A list with covers, and beside it the song that is
 // picked: play it, remix it, hear its stems, read its lyrics. A DJ mix shows the songs it is made of.
-import { begins, best, clock, cover, layer, loop, madeOf, recording, ringing, stem, wave } from './stemview.js';
+import { begins, best, cover, layer, loop, madeOf, recording, ringing, stem, wave } from './stemview.js';
+import { desk } from './desk.js';
+import { editor, levels, model } from './tracks.js';
 export function songLibrary({ mk, J, open, current, file, box, pause, silent, say }) {
   const S = {
     lists: [],
@@ -17,17 +19,20 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
   };
   let on = null, // { id, part, at, to, pad } what is playing
     pick = null, // the song on the right
-    page = 'stems',
-    goal = null, // the line of its lyrics to bring into view
-    lit = -1,
+    page = 'tracks',
+    rest = null, // { id, sec } where the song was stopped
+    ed = null, // the editor of the song on the right
     shown = [], // the stems drawn now
     opened = new Set(), // which songs inside the mix are open
     sung = {}, // song id -> its first line with what is typed
     typed = 0;
   const info = {}, // song id -> its stems
-    words = {}; // song id -> its lyrics
+    decks = {}, // song id -> its tracks, as the editor shows them
+    set = {}; // song id -> how loud each of its tracks is
+  const setOf = (id) => (set[id] ??= levels(id));
   const halt = () => {
     const pad = on?.pad;
+    if (on && on.part === whole(on.id)) rest = where();
     on = null;
     if (!pad) return;
     pad.pause();
@@ -35,19 +40,30 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
     pad.load();
   };
   const quiet = () => on && (halt(), draw());
-  // a song, or one stem of it, from its best part or from a second of it; with an end too, that piece round and round
+  // a song, or one stem of it, from its best part or from a second of it; with an end too, that piece round and round.
+  // The song itself plays as its tracks, all at once, so each can be turned up and down on the way.
   const hear = (id, part, at, to) => {
     const same = (at == null || to) && on?.id === id && on.part === part && on.to === to && (!to || on.at === at);
     halt();
     if (!same) {
       pause();
-      const from = S.ready.find((s) => s.id === id)?.start;
-      if (at == null && part === whole(id) && from != null) at = from;
+      const all = part === whole(id) && !to;
+      if (at == null && all) at = rest?.id === id ? rest.sec : (isReady(id)?.start ?? 0);
       const src = `/api/songs/${id}/preview?part=${encodeURIComponent(part)}${at == null ? '' : `&at=${at.toFixed(3)}`}`,
-        pad = to ? loop(`${src}&to=${to.toFixed(3)}`, silent, to - at) : new Audio(src);
+        pad = all
+          ? desk(`/api/songs/${id}/play`, at, { silent, level: setOf(id).of, loud: setOf(id).loud, split: (k, a, b) => decks[id]?.m.split(k, a, b) || [[k, a, b]] })
+          : to
+            ? loop(`${src}&to=${to.toFixed(3)}`, silent, to - at)
+            : new Audio(src);
       pad.volume = silent ? 0 : 1;
       on = { id, part, at, to, pad };
-      if (!to) pad.onended = () => on?.pad === pad && quiet();
+      if (!to)
+        pad.onended = () => {
+          if (on?.pad !== pad) return;
+          quiet();
+          if (all) rest = null; // from its best part again the next time
+          drawSide();
+        };
       pad.play().catch(() => {
         if (on?.pad !== pad) return;
         quiet();
@@ -62,15 +78,7 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
   const isReady = (id) => S.ready.find((s) => s.id === id);
   // the song as it plays from its cover, from its bars and with the space bar: always the same recording
   const whole = (id) => isReady(id)?.whole || 'song';
-  let rest = null; // where the space bar stopped it
-  const space = () => {
-    if (on) {
-      const w = where();
-      rest = on.part === whole(on.id) ? w : null;
-      return quiet();
-    }
-    if (pick) hear(pick, whole(pick), rest?.id === pick ? rest.sec : undefined);
-  };
+  const space = () => (on ? quiet() : pick && hear(pick, whole(pick)));
   // what is known of a song, from whichever list has it
   const about = (id) => {
     const x = S.lists.flatMap((l) => l.songs).find((x) => x.key === id),
@@ -87,12 +95,9 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
   const seen = {}, // song id -> its stems as last read, to tell when they change
     songOf = (id) => J(`/api/songs/${id}/stems`);
   const load = async (id) => {
-    const [d, p, l] = await Promise.all([
+    const [d, p] = await Promise.all([
       songOf(id),
       fetch(`/songs/${id}/peaks.bin`, { cache: 'no-store' }).then((r) => (r.ok ? r.arrayBuffer() : new ArrayBuffer(0))),
-      fetch(`/songs/${id}/lyrics.json`, { cache: 'no-store' })
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null),
     ]);
     const all = new Uint8Array(p),
       own = (x) => ({ ...recording(x), part: x.file }),
@@ -105,19 +110,23 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
       dur: d.dur,
       mix: d.mix, // seconds of the DJ's own file, where what plays is an original
       stems: best(d.real.map(own), cut),
+      real: d.real.map(own),
       songs: d.songs.map((x) => ({ ...x, use: was.find((y) => y.title === x.title)?.use, rows: x.stems.map((r) => ({ ...own(r), inner: true })) })),
       little: d.little,
     };
-    words[id] = l?.lines?.length ? l : null;
+    if (pick === id) drawSide();
+    // its tracks take a moment longer the first time, while their loudness is read
+    const t = await J(`/api/songs/${id}/tracks`);
+    decks[id] = { m: model(t, info[id]), n: t.tracks.length };
   };
-  const choose = async (id, line = null) => {
+  const choose = async (id) => {
     if (on && on.id !== id) halt();
     if (pick !== id) {
       pick = id;
       opened = new Set();
-      page = line != null ? 'lyrics' : isReady(id)?.mix ? 'made' : 'stems';
-    } else if (line != null) page = 'lyrics';
-    goal = line;
+      page = 'tracks';
+    }
+    localStorage.setItem('song', id);
     box.classList.add('picked');
     draw();
     side().scrollTop = 0;
@@ -151,38 +160,40 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
     b.append(cover(mk, c, title), mk('i', '', live ? '■' : '▶'));
     b.onclick = (e) => {
       e.stopPropagation();
+      if (pick !== id) choose(id);
       hear(id, whole(id));
     };
     return b;
   };
-  const lines = (id) => {
-    const l = words[id],
-      from = (l.sheets || []).filter((x) => x.title);
-    return [
-      ...l.lines.map((x, i) => {
-        const b = mk('button', x.h ? 'ln h' : 'ln');
-        b.dataset.i = i;
-        b.setAttribute('aria-label', `Play from ${clock(x.a)}: ${x.t}`);
-        b.append(mk('i', '', clock(x.a)), mk('span', '', x.t));
-        b.onclick = () => {
-          const w = where();
-          if (w?.id === id && w.sec >= x.a - 0.6 && w.sec < x.b) quiet();
-          else hear(id, 'song', Math.max(0, x.a - 0.25));
-        };
-        return b;
-      }),
-      ...(l.lines.some((x) => x.h)
-        ? [
-            mk(
-              'p',
-              'lead',
-              from.length
-                ? 'Grey lines are written down by ear and can be wrong.'
-                : 'Written down by ear, so words can be wrong.',
-            ),
-          ]
-        : []),
-    ];
+  // the editor stays as it is while the page around it is drawn again: its levels, its place in the words
+  const editorOf = (id) => {
+    const deck = decks[id],
+      s = setOf(id);
+    if (ed?.deck === deck) return ed;
+    const go = (sec) => hear(id, whole(id), sec);
+    ed = editor(mk, {
+      m: deck.m,
+      set: s,
+      play: go,
+      toggle: () => (on?.id === id ? quiet() : hear(id, whole(id))),
+      levels: () => on?.id === id && on.pad.levels?.(),
+      live: (r) => on?.id === id && on.part === r.clip,
+      // alone: from where it is heard next, or else from its first place
+      alone: (r) => {
+        if (r.clip) return on?.id === id && on.part === r.clip ? quiet() : hear(id, r.clip);
+        const mine = on?.id === id && on.part === whole(id) && s.solo.size === 1 && s.solo.has(r.id);
+        s.solo.clear();
+        if (mine) return quiet();
+        s.solo.add(r.id);
+        const t = (on ? where() : rest)?.id === id ? (on ? where() : rest).sec : 0,
+          at = r.at?.length ? r.at : [[r.peaks.findIndex((v) => v > r.top * 0.1) / deck.m.fine, deck.m.dur]],
+          next = at.find(([, b]) => b > t + 0.2) || at[0];
+        go(Math.max(0, t > next[0] && t < next[1] ? t : next[0] - 0.05));
+      },
+    });
+    ed.deck = deck;
+    ed.id = id;
+    return ed;
   };
   const side = () => box.querySelector('.side');
   const drawSide = () => {
@@ -190,27 +201,28 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
     if (!w) return;
     const focus = w.contains(document.activeElement) ? document.activeElement.dataset.k : null;
     shown = [];
-    lit = -1;
     if (!pick) return void w.replaceChildren(mk('p', 'lead none', 'Pick a song to hear its parts and read its lyrics.'));
     const a = about(pick),
       d = info[pick],
+      deck = decks[pick],
       top = mk('div', 'head'),
       t = mk('div', 'nm'),
       go = mk('button', 'go', pick === current() ? 'Back to your remix' : 'Remix this song'),
       back = mk('button', 'back', '‹ Songs');
     back.onclick = () => (box.classList.remove('picked'), halt(), draw());
     go.dataset.k = 'go';
+    go.title = 'Opens it in the playground, where you make your own version';
     go.onclick = () => remix(pick);
     t.append(mk('h1', '', a.title), mk('p', '', a.artist.replaceAll('/', ', ')));
-    if (a.mix) t.append(mk('p', 'tag', `DJ mix made of ${a.mix} ${a.mix === 1 ? 'song' : 'songs'}${d?.little.length ? ` and ${d.little.length} little bits` : ''}`));
+    const n = deck?.m.rows.length;
+    if (a.mix) t.append(mk('p', 'tag', `DJ mix made of ${a.mix} ${a.mix === 1 ? 'song' : 'songs'}${n ? `, taken apart into ${n} tracks` : ''}`));
     else if (a.near && !/^(the original song|DJ version)/.test(a.near)) t.append(mk('p', 'tag', `The original is ${a.near}`));
-    t.append(go);
-    top.append(play(pick, a.title, a.cover), t);
+    top.append(play(pick, a.title, a.cover), t, go);
     const tabs = mk('div', 'tabs');
     for (const [k, l, yes] of [
-      ['made', 'Songs in this mix', a.mix],
-      ['stems', a.mix ? 'Parts of the whole mix' : 'Parts', true],
-      ['lyrics', 'Lyrics', isReady(pick)?.sung],
+      ['tracks', 'Tracks', true],
+      ['made', 'The original songs in it', a.mix],
+      ['real', 'Real recordings', !a.mix && d?.real.length],
     ]) {
       if (!yes) continue;
       const b = mk('button', page === k ? 'on' : '', l);
@@ -220,8 +232,7 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
       tabs.append(b);
     }
     const body = mk('div', 'body');
-    if (!d) body.append(mk('p', 'lead', 'Loading'));
-    else if (page === 'lyrics' && words[pick]) body.append(...lines(pick));
+    if (!d || (page === 'tracks' && !deck)) body.append(mk('p', 'lead', 'Loading'));
     else if (page === 'made' && d.songs.length)
       body.append(
         madeOf(mk, {
@@ -239,46 +250,30 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
             if (b) hear(pick, r.part, b.from, b.to);
             else hear(pick, r.part, begins(r));
           },
-          hear: (s) => hear(pick, d.mix ? 'mix' : 'song', s),
-          little: d.little,
-          alone: (x) => (on?.id === pick && on.part === x.file ? quiet() : hear(pick, x.file)),
-          live: (x) => on?.id === pick && on.part === x.file,
+          hear: (s) => hear(pick, whole(pick), s),
+          little: [],
         }),
       );
-    else body.append(...d.stems.map((x) => one(x)));
-    w.replaceChildren(back, top, tabs, body);
+    else if (page === 'real') body.append(...d.real.map((x) => one(x)));
+    else body.append(editorOf(pick).el);
+    w.replaceChildren(back, top, ...(tabs.children.length > 1 ? [tabs] : []), body);
     for (const x of shown) wave(x.cv, x, now(x));
-    if (goal != null && page === 'lyrics' && d) {
-      w.querySelector(`.ln[data-i="${goal}"]`)?.scrollIntoView({ block: 'center' });
-      goal = null;
-    }
+    if (page === 'tracks' && deck) ed.back();
     if (focus) w.querySelector(`[data-k="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
   };
-  // what plays moves: along its stem, along the mix, and from line to line
+  // what plays moves: along its stem, along the mix, and through the tracks and the words
   const move = () => {
     if (S.shown && pick) {
       const x = on && shown.find((x) => x.part === on.part),
         w = where(),
-        sec = w?.id === pick && on.part === 'song' ? w.sec : null;
+        all = w?.id === pick && on.part === whole(pick);
       if (x?.cv?.isConnected && on.id === pick) wave(x.cv, x, now(x));
       const h = side()?.querySelector('.strip .head');
       if (h) {
-        const { mix, dur } = info[pick],
-          t = w?.id === pick && on.part === (mix ? 'mix' : 'song') ? w.sec : null;
-        h.style.left = t == null ? '-9px' : `${(t / (mix || dur)) * 100}%`;
-        ringing(side(), t);
+        h.style.left = all ? `${(w.sec / (info[pick].mix || info[pick].dur)) * 100}%` : '-9px';
+        ringing(side(), all ? w.sec : null);
       }
-      const l = page === 'lyrics' && words[pick]?.lines;
-      if (l) {
-        const i = sec == null ? -1 : l.findLastIndex((x) => x.a - 0.25 <= sec);
-        if (i !== lit) {
-          side().querySelector('.ln.lit')?.classList.remove('lit');
-          const n = i < 0 ? null : side().querySelector(`.ln[data-i="${i}"]`);
-          n?.classList.add('lit');
-          if (n && !side().matches(':hover')) n.scrollIntoView({ block: 'center', behavior: 'smooth' });
-          lit = i;
-        }
-      }
+      if (page === 'tracks' && ed?.id === pick && ed.el.isConnected) ed.tick(all ? w.sec : rest?.id === pick ? rest.sec : null, !!all);
     }
     requestAnimationFrame(move);
   };
@@ -335,7 +330,12 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
     if (l && ready) {
       const b = mk('button', 'said', l.t);
       b.setAttribute('aria-label', `Show in the lyrics: ${l.t}`);
-      b.onclick = () => (choose(id, l.i), hear(id, 'song', Math.max(0, l.a - 0.25)));
+      b.onclick = async () => {
+        await choose(id);
+        // the same words where they are sung in what plays, which may be a mix of that song
+        const x = decks[id]?.m.lines.find((x) => x.t === l.t);
+        if (pick === id) hear(id, whole(id), Math.max(0, (x || l).a - 0.2));
+      };
       r.append(b);
     }
     if (a.mix) r.append(mk('span', 'pill', `Mix of ${a.mix}`));
@@ -371,7 +371,7 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
       tabs = mk('div', 'tabs'),
       q = mk('input', 'find'),
       add = mk('button', '', 'Add a file'),
-      x = mk('button', 'x', 'Close'),
+      x = mk('button', 'x', 'Back to your remix'),
       list = mk('div', 'list'),
       w = mk('div', 'rows');
     for (const [k, l, n] of [['ready', 'All songs', S.ready.length], ...S.lists.map((l) => [l.id, l.name, l.songs.length])]) {
@@ -394,9 +394,9 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
         rows();
       }, 140);
     };
-    add.onclick = () => (hide(), file());
+    add.onclick = file;
     x.onclick = hide;
-    top.append(mk('h1', '', 'Songs'), q, add, x);
+    top.append(mk('h1', '', 'Songs'), q, add, ...(current() ? [x] : []));
     list.append(tabs, w);
     box.replaceChildren(top, list, mk('div', 'side'));
     draw();
@@ -414,7 +414,7 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
   // an old page takes the new code once nothing plays and nobody types, and opens on the same song
   const renew = (was) => {
     if (!was || was === S.code || on || S.want || S.q) return false;
-    sessionStorage.setItem('song', pick || current());
+    if (pick) localStorage.setItem('song', pick);
     location.reload();
     return true;
   };
@@ -440,16 +440,17 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
     clearTimeout(S.timer);
     box.hidden = true;
   };
-  const show = async () => {
+  const show = async (id) => {
     S.shown = true;
     await read();
     box.hidden = false;
     box.classList.remove('picked');
     build();
-    const back = sessionStorage.getItem('song');
-    sessionStorage.removeItem('song');
-    if (back || innerWidth >= 900) choose(back || pick || current());
+    // the song asked for, or the one that was shown last, or the first of the list
+    const last = [pick, current(), localStorage.getItem('song')].find(isReady),
+      first = box.querySelector('.rows .row .name:not(:disabled)')?.dataset.k?.slice(4);
+    if (id || (innerWidth >= 900 && (last || first))) choose(id || last || first);
     tick();
   };
-  return { S, show, hide, quiet, hear, space, where, choose, playing: () => on, toggle: () => (S.shown ? hide() : show()) };
+  return { S, show, hide, quiet, hear, space, where, choose, desk: () => ed, levels: setOf, playing: () => on, toggle: () => (S.shown ? hide() : show()) };
 }
