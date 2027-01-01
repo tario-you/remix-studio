@@ -1,6 +1,6 @@
 // The songs: what is hot, what he likes, and all that can be remixed. A list with covers, and beside it the song that is
 // picked: play it, remix it, hear its stems, read its lyrics. A DJ mix shows the songs it is made of.
-import { begins, best, cover, layer, loop, madeOf, recording, ringing, stem, wave } from './stemview.js';
+import { begins, best, cover, inside, layer, loop, madeOf, recording, ringing, stem, wave } from './stemview.js';
 import { desk } from './desk.js';
 import { editor, levels, model } from './tracks.js';
 export function songLibrary({ mk, J, open, current, file, box, pause, silent, say }) {
@@ -112,7 +112,7 @@ export function songLibrary({ mk, J, open, current, file, box, pause, silent, sa
       mix: d.mix, // seconds of the DJ's own file, where what plays is an original
       stems: best(d.real.map(own), cut),
       real: d.real.map(own),
-      songs: d.songs.map((x) => ({ ...x, use: was.find((y) => y.title === x.title)?.use, rows: x.stems.map((r) => ({ ...own(r), inner: true })) })),
+      songs: d.songs.map((x) => ({ ...x, use: was.find((y) => y.title === x.title)?.use, rows: inside(x, d.from, own, cut) })),
       little: d.little,
     };
     if (pick === id) drawSide();

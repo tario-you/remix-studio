@@ -1,7 +1,7 @@
 // The Stems page of the Sounds panel: every stem of the open song on its own, exactly as it was recorded or split.
 // Real recordings that were found for the song (its voice, its instrumental) are listed first, from songs/ID/stems.json.
 import { AS_NOTES } from './engine.js';
-import { begins, layer, loop, madeOf, recording, ringing, stem, wave } from './stemview.js';
+import { begins, inside, layer, loop, madeOf, recording, ringing, stem, wave } from './stemview.js';
 const SR = 44100;
 const wav = (b) => {
   const h = new DataView(new ArrayBuffer(44)),
@@ -61,7 +61,7 @@ export function stemPanel({ revoice, S, mk, sides, mutate, id, pause, size, sile
       if (me !== ask) return url && URL.revokeObjectURL(url);
       const pad = bit
         ? loop(
-            `/api/songs/${id()}/preview?part=${encodeURIComponent(x.file)}&at=${bit.from.toFixed(3)}&to=${bit.to.toFixed(3)}`,
+            `/api/songs/${id()}/preview?part=${encodeURIComponent(x.stem || x.file)}&at=${bit.from.toFixed(3)}&to=${bit.to.toFixed(3)}`,
             silent,
             bit.to - bit.from,
           )
@@ -83,7 +83,6 @@ export function stemPanel({ revoice, S, mk, sides, mutate, id, pause, size, sile
     const n = S.song.peaks,
       own = (r) => ({ ...recording(r), key: `real:${r.file}` }),
       real = (info.real || []).map(own),
-      songs = (info.songs || []).map((x) => ({ ...x, rows: x.stems.map((r) => ({ ...own(r), inner: true })) })),
       cut = S.song.stems.map((s, i) => ({
         ...layer(s),
         key: s,
@@ -92,7 +91,8 @@ export function stemPanel({ revoice, S, mk, sides, mutate, id, pause, size, sile
         file: `${s}.pcm`,
         dur: S.song.dur,
         peaks: S.peaks.subarray(i * n, (i + 1) * n),
-      }));
+      })),
+      songs = (info.songs || []).map((x) => ({ ...x, rows: inside(x, info.from, own, cut) }));
     return { real, cut, songs };
   };
   const draw = (cv, x) => wave(cv, x, on?.key === x.key ? at() / x.dur : -1);
