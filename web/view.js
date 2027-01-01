@@ -452,7 +452,7 @@ export function paint(c, S, L, hits) {
       B('Songs', 'songs');
       rx = W - 10;
       by = 47;
-    } else B('Songs ▾', 'songs', false, 'Switch song, or add one');
+    } else B('‹ Songs', 'songs', false, 'Back to the songs and their tracks');
     B('Sounds', 'sounds', S.panel && !L.narrow, 'Hear every sound, and switch it on');
   }
   if (rx - x > 60 && !L.two) txt(c, p.title, V ? W - 14 : rx - 6, cy, C.text, F(V ? 14 : 13, 600), 'right', rx - x - 12);
