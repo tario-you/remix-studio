@@ -5,10 +5,12 @@ const VOICE = '#f0b35a',
   COLOR = { shout: VOICE, effect: '#62b6e8', drums: '#e08a5f', bass: '#8d7be0', tune: '#6fbf8f', rest: '#8f9ba3', echo: '#9fc4c0' },
   ORDER = ['voice', 'echo', 'shout', 'effect', 'drums', 'bass', 'tune', 'rest'],
   NO_WORDS = /\b(shouts?|chops?|voice|voices|vocal|vocals|choir|breath|laugh|words not clear|hum)\b|人声|切片/i,
-  same = (a, b) => {
-    const w = (s) => new Set(s.toLowerCase().match(/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]|[\p{L}\p{N}']+/gu) || []),
-      p = w(a),
-      q = w(b);
+  words = (s) => s.toLowerCase().match(/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]|[\p{L}\p{N}']+/gu) || [],
+  // the line already says what is shouted; one word chopped more often than it is sung is a line of its own
+  same = (line, shout) => {
+    const p = new Set(words(line)),
+      q = new Set(words(shout));
+    if (q.size === 1 && words(shout).length > words(line).filter((x) => q.has(x)).length) return false;
     return [...q].filter((x) => p.has(x)).length >= Math.min(p.size, q.size) * 0.5;
   },
   bytes = (s) => Uint8Array.from(atob(s || ''), (c) => c.charCodeAt(0)),
