@@ -9,28 +9,34 @@ split DIR  every mix into voice, drums, bass and other (DIR/parts), which add up
            DIR/msst, and in DIR/ck the weights of the voice model (voice.*) and of the 6-part model BS-Roformer-SW (sw.*); demucs for a mix
            whose bass that one takes for the tail of the kick. 0.15 s for each second of a mix. DIR/vl/KEY-voice.flac and KEY-lead.flac, if
            they are there, are used as the voice and as the voice in front
+fine DIR   the music of every mix in up to 53 instruments (DIR/fine), for the songs whose own band plays on under the DJ; weights mega.*
+rows DIR   a row in DIR/lists/KEY/little-sounds.json for all bass and music that none covers: under a song that DIR/under.json (the band.json of
+           sounds.py band) proves, one for its bass and for each of its instruments; else it goes with the row it sounds like, bar by bar
 make DIR   the tracks (DIR/out/KEY). A track takes its layer in its places. Where two share a layer: hiss goes to risers and crashes, what does
            not come back in the bars around to fills and stabs, and between two tunes the overtones of their notes decide, if
-           track-notes.json has them. DIR/voices.json {KEY: {id: "lead" | "other"}} tells which little voices are the voice in front, or behind
+           track-notes.json has them. A row can say itself how it is taken (see `what`). DIR/voices.json {KEY: {id: "lead" | "other"}} tells which little
+           voices are the voice in front, or behind
 check DIR  adds the tracks up against the DJ's file, and measures each track's places before and after it is muted (DIR/out/KEY/check.json)
-put DIR    the tracks into songs/KEY/tracks/, then songs/_library/orig/KEY/tracks.json: {file, dur, tracks: [{id, t, kind, file, at}]}"""
+put DIR    the new rows into songs/_library/orig/KEY/little-sounds.json, the tracks into songs/KEY/tracks/, then
+           songs/_library/orig/KEY/tracks.json: {file, dur, tracks: [{id, t, kind, file, at}]}"""
 
-import collections, json, os, subprocess, sys
+import collections, json, os, re, subprocess, sys
 from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np, soundfile as sf
 from scipy import ndimage, signal
-import sounds as L
+import little, sounds as L
 
 SR, HOP, N, F, S, O = L.SR, L.HOP, L.N, L.F, L.S, L.O
 LAYERS = ("drums", "bass", "other", "voice")
 # what a row of little-sounds.json is, by its name: its kind on the page, and how it is taken. A name that is not here was placed by hand
 BY = {"Beat": ("drums", "drums"), "Bass line": ("bass", "bass")}
 BY |= dict.fromkeys(("Lead melody", "Synth chords", "Music loop", "Plucked melody", "Piano", "Guitar", "Brass", "Flute", "Bells", "Melody"), ("tune", "other"))
-BY |= dict.fromkeys(("Riser", "Quick riser", "Crash", "Whoosh", "Sweep", "Falling whoosh", "Rising whoosh", "Noise hit"), ("effect", "hiss"))
-BY |= dict.fromkeys(("Drum fill", "Drum roll", "Hit", "Low hit", "Big boom"), ("drums", "hits"))
-BY |= dict.fromkeys(("Bright stab", "Synth stab", "Short hit", "Fast plucks", "Stutter"), ("effect", "stab"))
+BY |= dict.fromkeys(("Riser", "Quick riser", "Crash", "Whoosh", "Sweep", "Falling whoosh", "Rising whoosh", "Noise hit", "Reverse cymbal"), ("effect", "hiss"))
+BY |= dict.fromkeys(("Drum fill", "Drum roll", "Hit", "Low hit", "Boom", "Big boom", "Bass roll"), ("drums", "hits"))
+BY |= dict.fromkeys(("Bright stab", "Synth stab", "Off-beat stab", "Short hit", "Fast plucks", "Stutter"), ("effect", "stab"))
 BY |= dict.fromkeys(("Synth chord", "Synth swell"), ("tune", "stab")) | {"Bright synth riff": ("tune", "riff")}
+BY |= dict.fromkeys(("Silence", "No drums", "Drop"), ("none", "none"))  # a moment, not a sound
 ORDER = {"hiss": 0, "heard": 1, "hits": 1, "stab": 1, "riff": 2}  # who takes first; of the same, the shorter
 name = lambda t: t.rstrip("0123456789").strip()
 db = lambda p: float(10 * np.log10(p + 1e-12))
@@ -99,6 +105,149 @@ def split(W, keys):
             sf.write(f"{o}{q}.flac", np.clip(z.T, -1, 0.99997), SR, subtype="PCM_24")
         open(o + "done", "w").close()
         print("split", k, {q: round(db(power(z) / power(x)), 1) for q, z in y.items()}, flush=True)
+
+
+def fine(W, keys):
+    demix, net = L.nets(W)
+    import torch
+
+    G, Gc = net("mega", "bs_roformer", 1.25)
+    for k in keys or sorted(f[:-5] for f in os.listdir(W + "/mixes")):
+        o = f"{W}/fine/{k}/"
+        if os.path.exists(o + "done"):
+            continue
+        os.makedirs(o, exist_ok=True)
+        least = power(sound(f"{W}/mixes/{k}.flac")) * 10**-4.5
+        with torch.inference_mode(), torch.autocast("cuda", dtype=torch.float16):
+            got = demix(Gc, G, sound(f"{W}/parts/{k}/music.flac").T, "cuda", "bs_roformer")
+        for n, y in got.items():
+            y = np.nan_to_num(y)
+            if power(y) > least:
+                sf.write(f"{o}{n}.flac", np.clip(y.T, -1, 0.99997), SR, subtype="PCM_16")
+        open(o + "done", "w").close()
+        torch.cuda.empty_cache()
+        print("fine", k, flush=True)
+
+
+# ---- rows: what no row covers gets one
+
+HEARD = {"synth": ["synth"], "piano": ["piano"], "keys": ["keys"], "guitar": ["guitar"], "strings": ["strings"], "flute": ["wind"], "brass": ["brass"], "plucks": ["harp", "banjo", "mandolin", "dobro", "sitar", "harpsichord"], "bells": ["bells", "glockenspiel", "marimba"]}
+
+
+def under(W, k, T):
+    """for every hundredth of a second the song whose own band plays under the DJ, as sounds.py band found it (its band.json, here under.json)"""
+    at = np.full(T, "", object)
+    for x in sorted((x for x in L.read(W + "/under.json", []) if x["k"] == k), key=lambda x: sum((b - a) * f for a, b, _, f in x["runs"] if f >= 0.5)):
+        for a, b, _, fit in x["runs"]:
+            if fit >= 0.5:
+                at[int(a * 100) : int(b * 100)] = x["t"]
+    for a, b in L.spans(at == "", 0, 1):  # a short gap between two places of one song is that song too
+        if b - a < 800 and b - a < T and (not a or b == T or at[a - 1] == at[b]):
+            at[a:b] = at[b] if b < T else at[a - 1]
+    return at
+
+
+def rowsof(W, k):
+    """the list of the mix k with a row for all bass and music that had none. What sounds like a row that is there goes with it"""
+    m, J = L.Mix(W, k), L.read(f"{W}/lists/{k}/little-sounds.json", [])
+    last, song = max([int(x["id"][1:]) for x in J] + [0]), under(W, k, m.T)
+    P = {q: m.part(q) for q in LAYERS[:3]}
+    tot = L.db(ndimage.uniform_filter1d(sum(Q.sum(1) for Q in P.values()), 25))
+    least = np.percentile(tot, 90) - 40
+    secs_ = lambda sp: [[round(a / 100, 2), round(min(b / 100, m.T / 100), 2)] for a, b in sp]
+
+    def join(at):
+        out = []
+        for a, b in sorted(at):
+            if out and a <= out[-1][1] + 0.02:
+                out[-1][1] = max(out[-1][1], b)
+            else:
+                out.append([a, b])
+        return out
+
+    def add(t, at, **more):
+        nonlocal last
+        last += 1
+        n = sum(name(x["t"]) == t for x in J)
+        J.append(dict(id=f"s{last}", t=t if not n else f"{t} {n + 1}", at=join(at), file=f"little/s{last}.flac", sure=0.6, new=True, **more))
+        return J[-1]
+
+    for q in ("bass", "other"):
+        have = [x for x in J if what(x)[1] == q and not x.get("part")]
+        on = np.zeros(m.T, bool)
+        for x in have:
+            for a, b in x["at"]:
+                on[int(a * 100) : int(b * 100) + 1] = True
+        y = L.db(ndimage.uniform_filter1d(P[q][:, F > 30].sum(1), 15))
+        act = (y > tot - 27) & (y > least) & ~on
+        act = ndimage.binary_closing(np.pad(act, 80), np.ones(80))[80:-80] & ~on
+        act = ndimage.binary_dilation(act, np.ones(9)) & ~on
+        for t in sorted({t for t in song if t}):
+            sp = [(a, b) for a, b in L.spans(act & (song == t)) if b - a >= 12]
+            if sum(b - a for a, b in sp) < 300:
+                continue
+            for a, b in sp:
+                act[a:b] = False
+            if q == "bass":
+                add(f"{t}: bass", secs_(sp), layer="bass")
+                continue
+            # its instruments, each where it is heard; the loudest has what is left
+            free = np.zeros(m.T, bool)
+            for a, b in sp:
+                free[a:b] = True
+            lev = {}
+            for n, parts in HEARD.items():
+                f = [p for p in parts if os.path.exists(f"{W}/fine/{k}/{p}.flac")]
+                if f:
+                    x = sum(sound(f"{W}/fine/{k}/{p}.flac") for p in f)
+                    e = np.pad((x**2).mean(1)[: len(x) // HOP * HOP].reshape(-1, HOP).mean(1), (0, m.T))[: m.T]
+                    lev[n] = (f, ndimage.uniform_filter1d(e, 60))
+            if "keys" in lev and "piano" in lev:  # the piano is one of the keys
+                one = lev["piano"][1][free].sum() > 0.4 * lev["keys"][1][free].sum()
+                lev.pop("keys" if one else "piano")
+            loud = sorted(lev, key=lambda n: -lev[n][1][free].sum())
+            loud = [n for n in loud if lev[n][1][free].sum() > 0.02 * sum(lev[n][1][free].sum() for n in loud)][:6]
+            all_ = sum(lev[n][1] for n in loud) + 1e-12 if loud else 1
+            for n in loud[1:]:
+                here = [(a, b) for a, b in L.spans((lev[n][1] > 0.02 * all_) & free, 100, 60) ]
+                here = [(x[0], x[1]) for a, b in here for x in [(a + i, a + j) for i, j in L.spans(free[a:b])] if x[1] - x[0] >= 30]
+                if sum(b - a for a, b in here) > 200:
+                    add(f"{t}: {n}", secs_(here), layer="other", part=lev[n][0])
+            add(f"{t}: {loud[0] if loud else 'music'}", secs_(sp), layer="other")
+        sp = [(a, b) for a, b in L.spans(act) if b - a >= 12]
+        if not sp:
+            continue
+        if q == "bass":  # one bass line plays on through a mix
+            own = next((x for x in have if name(x["t"]) == "Bass line"), None)
+            if own:
+                own["at"], own["new"] = join(own["at"] + secs_(sp)), True
+            else:
+                add("Bass line", secs_(sp))
+            continue
+        bits = []  # bar by bar: a run can hold more than one tune
+        for a, b in sp:
+            cuts = [a] + [int(i * m.bar) for i in range(int(m.T / m.bar) + 2) if a + 40 < i * m.bar < b - 40] + [b]
+            bits += list(zip(cuts, cuts[1:]))
+        col = lambda at: np.mean([np.maximum(L.db((P[q][a:b] @ L.MEL**2).mean(0))[6:] - m.ref[a:b].mean(), -45) for a, b in at], 0)
+        rows_ = [(x, col([(int(a * 100), max(int(a * 100) + 2, int(b * 100))) for a, b in x["at"]])) for x in have if secs(x) > 1]
+        far, alone = lambda c, d: float(np.sqrt(((c - d) ** 2).mean())), []
+        for z in bits:
+            c = col([z])
+            d = min(((far(c, e), i) for i, (_, e) in enumerate(rows_)), default=(99, 0))
+            if d[0] < 7.5 or (rows_ and z[1] - z[0] < 100):  # as alike as two bars of one tune, or too short to tell
+                rows_[d[1]][0]["at"], rows_[d[1]][0]["new"] = join(rows_[d[1]][0]["at"] + secs_([z])), True
+            else:
+                alone.append((z, c))
+        if alone:
+            lab = L.groups(np.array([[far(c, d) for _, d in alone] for _, c in alone]), 7.5)
+            loud = L.db(P[q][:, F > 150].sum(1)) - m.ref
+            for g in sorted(set(lab)):
+                z = [x for (x, _), l in zip(alone, lab) if l == g]
+                if sum(b - a for a, b in z) < 60:
+                    continue  # a crumb
+                add("Lead melody" if np.mean([loud[a:b].mean() for a, b in z]) > -9 else "Synth chords", secs_(z))
+    L.write(f"{W}/lists/{k}/little-sounds.json", J)
+    return f"{k} " + "; ".join(f"{x['id']} {x['t']} {secs(x):.0f} s in {len(x['at'])}" for x in J if x.get("new"))
 
 
 # ---- make: each layer shared out
@@ -233,8 +382,18 @@ class Shares:
         return G
 
 
+def what(x):
+    """a row's kind on the page, and how it is taken: by its name, or as it says itself. "how" is the layer it plays on in ("drums", "bass", "other"),
+    or "hits", "hiss", "stab", "riff" or "heard" for what sounds on top; "layer" alone means it plays on there. "none" has no file: it names a moment"""
+    kind, by = BY.get(name(x["t"]), ("", ""))
+    how = x.get("how") or x.get("layer") or by
+    if not how:
+        how = "drums" if re.search(r"(?i)\b(beat|break|groove)\b", x["t"]) else "none" if x.get("mark") else "heard"
+    return ("drums" if how == "hits" and x.get("layer") != "bass" else {"drums": "drums", "bass": "bass", "hits": "bass", "other": "tune", "none": "none"}.get(how) or kind or "effect"), how
+
+
 def rows(W, k):
-    out = [dict(x, kind=(b := BY.get(name(x["t"]), ("effect", "heard")))[0], how=b[1]) for x in L.read(f"{W}/lists/{k}/little-sounds.json", [])]
+    out = [dict(x, kind=what(x)[0], how=what(x)[1]) for x in L.read(f"{W}/lists/{k}/little-sounds.json", []) if what(x)[1] != "none"]
     return out, [dict(x, kind="shout") for x in L.read(f"{W}/lists/{k}/little-voices.json", [])]
 
 
@@ -262,10 +421,12 @@ def shared(W, k, s):
             y += s.take("other", s.jumps(), x["at"])
         else:
             least = lo.get(x["t"], 0) or (150 if x["how"] == "stab" else 0)
-            for q in {"heard": LAYERS[:3], "stab": ("other",), "hits": ("drums", "bass") if "fill" not in t and "roll" not in t else ("drums",)}[x["how"]]:
+            for q in {"heard": LAYERS[:3], "stab": ("other",), "hits": ("bass",) if x.get("layer") == "bass" or t == "Bass roll" else ("drums", "bass") if "fill" not in t and "roll" not in t else ("drums",)}[x["how"]]:
                 y += s.take(q, lambda i, j: s.new(q, i, j) * (F > least), x["at"])
     # the parts that play on have the rest of their layer in their places
     notes = told(L.read(f"{W}/lists/{k}/track-notes.json"))
+    instruments(W, k, s, [x for x in snd if x.get("part")], got)
+    snd = [x for x in snd if not x.get("part")]
     for q in LAYERS[:3]:
         r = sorted((x for x in snd if x["how"] == q or (x["how"] == "riff" and q == "other")), key=secs)
         known = [x for x in r if notes.get(x["id"])]
@@ -315,17 +476,33 @@ def shared(W, k, s):
     return got, row
 
 
+def instruments(W, k, s, r, got):
+    """the parts of a song that play at once: each has what the 53-part model hears as its instruments, out of the music layer"""
+    n, hop = 4096, 1024
+    for a, b, here in together(r, 1):
+        i, j = max(0, int((a - 0.2) * SR)), min(s.n, int((b + 0.2) * SR))
+        pool, w = s.left["other"][i:j].copy(), gate([[a, b]], s.n, 0.02, 0.02)[i:j, None]
+        st = lambda x: [signal.stft(x[:, c], SR, "hann", n, n - hop)[2].T for c in (0, 1)]
+        Z = [st(sum(sound(f"{W}/fine/{k}/{p}.flac", start=i, stop=j) for p in x["part"])) for x in here]
+        P, left = [sum(abs(c) ** 2 for c in z) for z in Z], [c - sum(z[e] for z in Z) for e, c in enumerate(st(pool))]
+        tot = sum(P) + sum(abs(c) ** 2 for c in left) + 1e-12
+        for x, p in zip(here, P):
+            y = masked(pool, (p / tot).astype("f4"), n, hop) * w
+            got[x["id"]][i:j] += y
+            s.left["other"][i:j] = s.left["other"][i:j] - y
+
+
 def heard(y, least, gap, short, before, after):
     """the places where a sound is louder than that"""
     e = ndimage.uniform_filter1d((y**2).mean(1), int(0.05 * SR))[::HOP]
     return [[round(max(0, a / 100 - before), 2), round(min(len(y) / SR, b / 100 + after), 2)] for a, b in L.spans(e > least, gap, short)]
 
 
-def together(r):
+def together(r, least=2):
     """[from, to, who] for every stretch where two or more of them play"""
     t = sorted({z for x in r for p in x["at"] for z in p})
     out = [[a, b, [x for x in r if any(p <= a and b <= q for p, q in x["at"])]] for a, b in zip(t, t[1:])]
-    return [z for z in out if len(z[2]) > 1 and z[1] - z[0] > 0.1]
+    return [z for z in out if len(z[2]) >= least and z[1] - z[0] > (0.1 if least > 1 else 0)]
 
 
 def told(J):
@@ -354,6 +531,12 @@ def make(W, k):
             os.remove(f"{o}/tracks/{f}")
     for i, y in z.items():
         sf.write(f"{o}/tracks/{i}.flac", y.astype("i2"), SR, subtype="PCM_16")
+    for r in rows(W, k)[0]:  # a row that is new has no sound of its own on the page yet: its longest place, 15 s of it
+        if r.get("new"):
+            a, b = max(r["at"], key=lambda p: p[1] - p[0])
+            i, j = int(a * SR), int(min(b, a + 15) * SR)
+            os.makedirs(o + "/little", exist_ok=True)
+            sf.write(f"{o}/{r['file']}", little.cut(z[r["id"]][i:j].astype("f4") / 32768, SR, 0, (j - i) / SR), SR, subtype="PCM_16")
     L.write(o + "/tracks.json", dict(file=L.read(W + "/files.json", {}).get(k), dur=round(s.n / SR, 3), tracks=[dict(id=i, t=row[i]["t"], kind=row[i]["kind"], file=f"tracks/{i}.flac", at=row[i]["at"]) for i in z]))
     return f"{k} {len(z)} tracks, the rest {db(power(rest) / power(x)):.1f} dB"
 
@@ -395,7 +578,21 @@ def put(W, k):
     d, J = f"{S}{k}/", L.read(f"{W}/out/{k}/tracks.json")
     if J["file"] != L.read(f"{S}_library/src/{k}.json")["file"]:
         return f"{k} left alone: not made from the file that plays"
+    f = f"{O}{k}/little-sounds.json"
+    now, mine = L.read(f, []), [{a: b for a, b in x.items() if a != "new"} for x in L.read(f"{W}/lists/{k}/little-sounds.json", []) if x.get("new")]
+    ids, cut = {x["id"]: x for x in now}, {r["id"]: r["at"] for r in J["tracks"]}
+    if any(cut.get(i, x["at"]) != x["at"] for i, x in ids.items() if i not in {y["id"] for y in mine}):
+        return f"{k} left alone: its rows changed since"
     os.makedirs(d + "tracks", exist_ok=True)
+    for x in mine:
+        if x["id"] in ids:
+            ids[x["id"]]["at"] = x["at"]
+        else:
+            os.makedirs(d + "little", exist_ok=True)
+            subprocess.run(["cp", f"{W}/out/{k}/{x['file']}", d + x["file"]], check=True)
+            now.append(x)
+    if mine:
+        L.write(f, now)
     for r in J["tracks"]:
         subprocess.run(["cp", f"{W}/out/{k}/{r['file']}", f"{d}{r['file']}.part"], check=True)
         os.replace(f"{d}{r['file']}.part", d + r["file"])
@@ -407,13 +604,13 @@ def put(W, k):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 3 or sys.argv[1] not in ("pack", "split", "make", "check", "put"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("pack", "split", "fine", "rows", "make", "check", "put"):
         sys.exit(__doc__)
-    step, W, keys = globals()[sys.argv[1]], os.path.abspath(sys.argv[2]), sys.argv[3:]
-    if sys.argv[1] in ("pack", "split"):
+    step, W, keys = globals()[{"rows": "rowsof"}.get(sys.argv[1], sys.argv[1])], os.path.abspath(sys.argv[2]), sys.argv[3:]
+    if sys.argv[1] in ("pack", "split", "fine"):
         step(W, keys)
     else:
-        keys = keys or sorted(k for k in os.listdir(W + ("/parts" if step is make else "/out")) if os.path.exists(f"{W}/parts/{k}/done") or step is put)
+        keys = keys or sorted(k for k in os.listdir(W + ("/parts" if step in (make, rowsof) else "/out")) if os.path.exists(f"{W}/parts/{k}/done") or step is put)
         with ProcessPoolExecutor(1 if step is put else max(1, os.cpu_count() * 5 // 8)) as p:
             for t in p.map(step, [W] * len(keys), keys):
                 print(t, flush=True)
