@@ -19,7 +19,7 @@ from the speech model alone, since it makes words up:
   "ear": {song: [line, ...]} for a song with no published lyric, laid like a sheet and marked h;
   "lang": {song: language} and "en": {line: what it means in English};
   "clock": {song: [speed, start]} where a sheet belongs as it stands, "fresh": [song, ...] to lay one anew, not as in songs.json;
-  "also": {song: [title, ...]}, other songs with the same words; "skip": [song, ...], not sung here;
+  "also": {song: [title, ...]}, other songs with the same words; "skip": [song, ...], not sung here; "held": [[a, b], ...], where the line before goes on, by its original;
   "trust": [song, ...], whose moved lines are right though no ear makes the voice out.
 
 Then it looks at the voice itself (DIR/KEY-voice.flac, else the mix's own vocals) and prints the seconds where somebody sings and
@@ -54,12 +54,15 @@ def tongue(t):
     return "zh" if n["zh"] and n["zh"] >= n["en"] * 0.5 else "en"
 
 
+HEAD = re.compile(r"[\[【(（]?\s*(intro|verse|hook|chorus|pre-?chorus|bridge|interlude|outro|drop)\s*\d*\s*[\]】)）]?\s*([(（].*[)）])?\s*[:：]?", re.I)  # a part's name, not sung
+
+
 def plain(lines):
     """A sheet as it is sung: without bare numbers, and without the translation or the note somebody glued behind a line."""
     tail = re.compile(r"^([^\u3400-\u9fff]*[A-Za-z][^\u3400-\u9fff]*?)\s+([\u3400-\u9fff].*)$")
     glued = sum(bool(tail.match(t)) for _, t in lines) > 0.4 * len(lines)
     cut = lambda t: m[1] if (m := tail.match(t)) and (glued or len(m[2]) > 16) else t
-    return [(a, cut(t)) for a, t in lines if not re.fullmatch(r"[\d\s.zZeE]+", t)]
+    return [(a, cut(t)) for a, t in lines if not re.fullmatch(r"[\d\s.zZeE]+", t) and not HEAD.fullmatch(t.strip())]
 
 
 def moved(x, sheet):
@@ -149,7 +152,7 @@ def mix(key, heard, sheets, on, hand):
         near += [(x, z["lines"], 1 if ear else 0) for z in own]
         # the lines nobody made out, by the original's clock: the sheet's own times, or those lyrics.json heard in the original
         main, mixed = Y.read(f"{Y.S}{key}/lyrics.json", {}), (Y.read(f"{Y.S}{key}/stems.json", {}).get("from") or "").startswith("Split from the DJ mix")
-        clocks = [z["lines"] for z in own if his(z) > 1] + ([[(l["a"], l["t"]) for l in main.get("lines", []) if not l.get("h")]] if not mixed and main.get("sheets") and title(main["sheets"][0]["title"]) == name else [])
+        clocks = [z["lines"] for z in own if his(z) > 1] + ([plain([(l["a"], l["t"]) for l in main.get("lines", []) if not l.get("h")])] if not mixed and main.get("sheets") and title(main["sheets"][0]["title"]) == name else [])
         lay = [[l for l in moved(x, T) if sung(*l[:2]) > 0.35] for T in clocks]
         # only a clock that the lines found by ear agree with: another version's sheet has other times
         mine = [(l[0], l[2]) for l in out if l[3] == x["title"] and any(p <= l[0] <= q for y in x.get("every") or x.get("bits") or [] if y["part"] == "voice" for p, q in y["at"])]
@@ -249,6 +252,10 @@ def one(k):
     lines.sort(key=lambda l: l["a"])
     shouts = [(*z, v["t"]) for v in Y.read(f"{O}{k}/little-voices.json", []) for z in v["at"]]
     held(lines, on, w, [z[:2] for z in shouts])
+    for a, b in hand.get("held", []):
+        l = max((l for l in lines if l["a"] < a), key=lambda l: l["a"], default=None)
+        if l and a - l["b"] < 1.5:
+            l["b"] = max(l["b"], b)
     gap = holes(on, [(l["a"], l["b"]) for l in lines] + [z[:2] for z in shouts])
     lost = sorted({l["t"] for l in lines if l["lang"] != "en" and "en" not in l})
     dumb = [l for l in lines if on[int(l["a"] * 10) : int(l["b"] * 10) + 1].mean() < 0.3]  # a line where the voice is silent

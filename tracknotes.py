@@ -315,7 +315,7 @@ class Heard:
         """the stretches where that stays on one pitch, cut where the sound swells again"""
         w = 20 * np.log10(np.sqrt(np.convolve(h.x**2, np.ones(512) / 512, "same")[::HOP]) + 1e-5)
         up = np.pad(w, (0, 3), mode="edge")[3:] - np.pad(w, (3, 0), mode="edge")[:-3]
-        p, out, i = h.f0, [], 0
+        p, out, i = h.f0[: len(up)], [], 0  # the pitch meter gives one row more when the length divides evenly
         while i < len(p):
             j = i
             while j < len(p) and not np.isnan(p[j]) and abs(p[j] - np.median(p[i : j + 1])) < 0.6 and not (j > i + 7 and up[j] > 6 and up[j] == up[max(0, j - 3) : j + 4].max()):
