@@ -128,4 +128,5 @@ def main(only):
     print(done[1], "found of", done[0], "|", len(C["songs"]), "songs and", len(C["inside"]), "songs inside mixes have a cover")
 
 
-main(set(sys.argv[1:]))
+if __name__ == "__main__":
+    main(set(sys.argv[1:]))
