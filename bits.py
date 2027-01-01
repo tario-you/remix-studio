@@ -455,18 +455,21 @@ def gaps(k, T):
 def main(k, T, only=None):
     st = read(f"{S}{k}/stems.json", {})
     own = (st.get("from") or "").startswith("Split from the DJ mix")
-    if not own and not os.path.exists(f"{T}/{k}-music.flac"):
+    dj = f"{S}{k}/tracks/voice.flac"  # a page that opens its song's original has the DJ's own voice among its tracks
+    if not own and not os.path.exists(f"{T}/{k}-music.flac") and not os.path.exists(dj):
         return print(k, "opens an original: split its mix into", f"{T}/{k}-voice.flac and -music.flac first", flush=True)
-    v, m = mixfiles(k, T)
+    v, m = (dj, None) if not own and os.path.exists(dj) else mixfiles(k, T)
     also = read(f"{T}/also.json", {})  # speeds and pitches (in half semitones) somebody else measured, tried too: {"KEY|title": [[1.27, 2]]}
     got = {}
     for x in st["songs"]:
         if only and x["title"] != only:
             continue
         F = {("voice" if s["voice"] else "music"): f"{S}{k}/{s['file']}" for s in reversed(x["stems"]) if s["voice"] or s["name"] in ("Music", "Instrumental")}
+        if not own and x["title"] in (st.get("from") or "") and os.path.exists(f"{S}{k}/vocals.flac"):  # the page's own layers are that original
+            F.setdefault("voice", f"{S}{k}/vocals.flac")
         best = []
         for part, src in (("voice", v), ("music", m)):
-            if part in F and not (part == "music" and best):
+            if src and part in F and not (part == "music" and best):
                 try:
                     b, score = bits(src, F[part], [tuple(a) for a in x["at"]], part, lambda s: print(k, x["title"], part, s, flush=True), also.get(f"{k}|{x['title']}", ()))
                 except Exception as e:
