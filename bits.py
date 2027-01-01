@@ -30,7 +30,8 @@ GOES_ON = 0.1  # at a speed and pitch already proven; wrong songs reach 0.09 the
 
 def sound(f, a=0, b=None):
     cut = ["-ss", str(a)] + (["-t", str(b - a)] if b else [])
-    x = subprocess.run(["ffmpeg", "-v", "error", *cut, "-i", f, "-map", "0:a:0", "-ar", str(SR), "-ac", "1", "-f", "f32le", "-"], capture_output=True).stdout
+    read = lambda *way: subprocess.run(["ffmpeg", "-v", "error", *way, "-map", "0:a:0", "-ar", str(SR), "-ac", "1", "-f", "f32le", "-"], capture_output=True).stdout
+    x = read(*cut, "-i", f) or read("-i", f, *cut)  # no jumping into a flac that is silent for long: then it is read from the start
     return np.frombuffer(x, "f4")
 
 
