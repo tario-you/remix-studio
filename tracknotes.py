@@ -611,7 +611,7 @@ def strikes(d, n):
         later = M[min(T - 1, i + 16) : i + 22].mean(0) if i + 16 < T else pk
         said = [sum(any(k == q and abs(b - a) < 0.045 for b, k in one) for one in mt) / 2 for q in KINDS]
         X.append(np.concatenate([(pk - top) / 10, rise[w].max(0) / 10, np.clip(pk - later, -5, 40) / 10, said, [flux[w].max() / 10], (pk[:6] - pk[6]) / 10]))
-    return times, np.nan_to_num(np.array(X).reshape(len(times), 3 * M.shape[1] + 12)), M, rise
+    return times, np.nan_to_num(np.array(X).reshape(len(times), 3 * M.shape[1] + 12)), M - top, rise
 
 
 def when(rise, t, kind, hop=220 / 44100):
@@ -841,15 +841,22 @@ def one(a):
     if m["kind"] == "drums":
         times, X, M, rise = strikes(d, n)
         H = []
-        for kind in KINDS:
+        loud = lambda t, c: float(M[max(0, round(t * 44100 / 220) - 3) : round(t * 44100 / 220) + 8, c].max())
+        for kind, col in dict(kick=7, snare=8, clap=8, hat=9, other=6).items():
             clf, least = trust[kind]
-            p = clf(X)[:, 1]
-            H += [[when(rise, t, kind), kind, i] for i, (t, v) in enumerate(zip(times, p)) if v >= least]
-        col = dict(kick=7, snare=8, clap=8, hat=9, other=6)
-        top = {q: np.percentile([X[i, c] for _, r, i in H if r == q], 95) for q, c in col.items() if any(r == q for _, r, _ in H)}
-        H = sorted([t, kind, float(np.clip(10 ** ((X[i, col[kind]] - top[kind]) * 10 / 40), 0.05, 1))] for t, kind, i in H)
+            p, got = clf(X)[:, 1], []
+            for t in sorted(when(rise, t, kind) for t, v in zip(times, p) if v >= least):
+                if not got or t - got[-1][0] > 0.04:  # two moments that lead to the same hit are one hit
+                    got.append([t, kind, loud(t, col)])
+            top = np.percentile([e[2] for e in got], 95) if got else 0
+            H += [[t, kind, float(np.clip(10 ** ((v - top) / 40), 0.05, 1))] for t, _, v in got]
+        H.sort()
         for i in m["ids"]:
             h = [[round(t, 3), q, round(v, 2)] for t, q, v in H if any(a - 0.02 <= t < b for a, b in rows[i]["at"])]
+            kicks = [t for t, q, _ in h if q == "kick"]
+            # a clap has a low thump too: where every kick is faint beside the rest of the row, there is none
+            if kicks and max(np.median([loud(t, c) for t in kicks]) for c in (0, 7)) < np.percentile([loud(t, 6) for t, *_ in h], 95) - 10:
+                h = [e for e in h if e[1] != "kick"]
             out[i] = {"hits": h}
             how[i] = dict(t=rows[i]["t"], n=len(h), **proof_hits(rise, h, rows[i]["at"]))
     else:
