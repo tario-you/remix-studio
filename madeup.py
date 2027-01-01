@@ -1,11 +1,12 @@
 # /// script
 # requires-python = ">=3.10,<3.12"
-# dependencies = ["numpy<2", "scipy", "soundfile", "mido", "torch", "demucs", "basic-pitch[onnx]", "soxr", "librosa", "setuptools<81"]
+# dependencies = ["numpy<2", "scipy", "soundfile", "mido", "torch", "demucs"]
 # ///
 """madeup.py DIR [N]  -> DIR/made: N mixes (48) like a DJ's whose every note and hit is known, for tracknotes.py learn
 Riffs from songs/_keys if there are any, played by a synth like those of DJ versions or by FluidSynth's instruments, with chords, a bass, drums,
 the music ducking under the kick, echo, and the whole off concert pitch as a slowed song is. Then each is split into layers as real mixes are,
-and its bass is kept a second time without its root, as many a bass is. Needs FluidSynth with a General MIDI sound font (SF2) and an NVIDIA card.
+and its bass is kept a second time without its root, as many a bass is. Needs FluidSynth with a General MIDI sound font (SF2), and is slow
+without an NVIDIA card.
 Run `tracknotes.py listen DIR` after it."""
 
 import json, os, random, subprocess, sys, tempfile
@@ -203,12 +204,13 @@ def split(W):
     from demucs.apply import apply_model
     from demucs.pretrained import get_model
 
-    D = get_model("htdemucs_ft").cuda().eval()
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    D = get_model("htdemucs_ft").to(dev).eval()
     for f in sorted(f for f in os.listdir(W + "/made") if f.endswith(".flac")):
         k = f[:-5]
         r = torch.tensor(sf.read(f"{W}/made/{f}", dtype="f4")[0].T)
         with torch.inference_mode():
-            d = dict(zip(D.sources, (apply_model(D, (r / r.std())[None], device="cuda", shifts=0, overlap=0.15)[0] * r.std()).cpu().numpy()))
+            d = dict(zip(D.sources, (apply_model(D, (r / r.std())[None], device=dev, shifts=0, overlap=0.15)[0] * r.std()).cpu().numpy()))
         t = {"t": ("Lead melody", d["other"] + d["vocals"]), "b": ("Bass line", d["bass"]), "d": ("Beat", d["drums"])}
         known = json.load(open(f"{W}/made/{k}.json"))
         keep(W, k, {i: (n, y.T) for i, (n, y) in t.items()})
