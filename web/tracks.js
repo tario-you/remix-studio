@@ -18,6 +18,7 @@ const from = (x) => [x?.from?.title, x?.from?.artist, x?.bpm && `${Math.round(x.
 
 // what the server says of the tracks, and what is known of the songs and little bits in it, as rows and lines
 export function model(d, { songs = [], little = [] }) {
+  little = little.filter((x) => !(x.mark && /^(silence|no drums)$/i.test(x.t))); // a gap is no track: it plays nothing
   const raw = d.tracks.map((x) => ({ ...x, peaks: bytes(x.peaks) })),
     voice = raw.find((x) => x.kind === 'voice'),
     bit = (id) => little.find((x) => x.id.split(':')[1] === id),
