@@ -502,6 +502,32 @@ def choose(h, C, sure, least, Q, low):
     return out
 
 
+def ringing(x, off):
+    """the plain lines of a short sound: what rings for a quarter of a second as loud as the loudest of it, and the same key again. [from, to, midi, dB]"""
+    from scipy.ndimage import median_filter, uniform_filter1d
+
+    Q = looks(x)[0]
+    R = Q - median_filter(Q, size=(1, 19))
+    N = []
+    for m in range(40, 100):
+        c = int(round((m + off - LOW) * 3))
+        top = Q[:, c - 1 : c + 2].max(1)
+        on = (uniform_filter1d(top, 5) > Q.max() - 12) & (uniform_filter1d(R[:, c - 1 : c + 2].max(1), 5) > 5) & (top >= np.maximum(Q[:, c - 3], Q[:, c + 3]))
+        runs = []
+        for s, e in np.flatnonzero(np.diff(np.r_[0, on.astype(int), 0])).reshape(-1, 2):
+            if runs and s - runs[-1][1] < 0.06 * FPS:
+                runs[-1][1] = e
+            else:
+                runs.append([s, e])
+        for s, e in runs:
+            v = float(top[s:e].mean())
+            over = any(m - q[2] in (12, 19, 24, 28) and min(e / FPS, q[1]) - max(s / FPS, q[0]) > 0.5 * (e - s) / FPS and q[3] > v + 2 for q in N)
+            if e - s >= 0.25 * FPS and not over:
+                N.append([s / FPS, e / FPS, m, v])
+    loud = {e[2] for e in N if e[3] > Q.max() - 5}
+    return [e for e in N if e[2] in loud and e[3] > Q.max() - 8]
+
+
 def graded(a):
     """finished notes against the known ones: how many are right in pitch and start, how many known ones are there, and how much of the time the
     written pitch sounds and the sounding pitch is written"""
@@ -838,6 +864,12 @@ def one(a):
             N = choose(h, C, p, least, Q, m["kind"] == "bass")
         for i in m["ids"]:
             g = sorted(inside(N, rows[i]["at"]))
+            if not g and m["kind"] == "tune":  # no model hears a tune of a second or two
+                for a, b in rows[i]["at"]:
+                    x = h.x[int(a * SR) : int(b * SR)]
+                    if b - a < 4 and len(x) > SR / 2 and 10 * np.log10((x**2).mean() + 1e-12) > -40:
+                        g += [[a + e[0], min(b, a + e[1]), *e[2:]] for e in ringing(x, float(h.off(a)))]
+                g.sort()
             top = np.percentile([e[3] for e in g], 95) if g else 0
             g = [[e[0], e[1], e[2], float(np.clip(10 ** ((e[3] - top) / 40), 0.05, 1))] for e in g if e[1] - e[0] > 0.03]
             out[i] = {"notes": [[round(a, 3), round(b, 3), int(p), round(v, 2)] for a, b, p, v in g]}
