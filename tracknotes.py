@@ -855,7 +855,7 @@ def one(a):
             h = [[round(t, 3), q, round(v, 2)] for t, q, v in H if any(a - 0.02 <= t < b for a, b in rows[i]["at"])]
             kicks = [t for t, q, _ in h if q == "kick"]
             # a clap has a low thump too: where every kick is faint beside the rest of the row, there is none
-            if kicks and max(np.median([loud(t, c) for t in kicks]) for c in (0, 7)) < np.percentile([loud(t, 6) for t, *_ in h], 95) - 12:
+            if kicks and max(np.median([loud(t, c) for t in kicks]) for c in (0, 7)) < np.percentile([loud(t, 6) for t, *_ in h], 95) - 10:
                 h = [e for e in h if e[1] != "kick"]
             out[i] = {"hits": h}
             how[i] = dict(t=rows[i]["t"], n=len(h), **proof_hits(rise, h, rows[i]["at"]))
