@@ -47,9 +47,11 @@ export function model(d, { songs = [], little = [] }) {
       parts.push([a / 100, i === cells.length ? Infinity : i / 100, who[cells[a]]]);
       a = i;
     }
+  // the notes of the voice go to whoever sings them
+  const sings = (id) => d.notes[voice?.id] && { ...d.notes[voice.id], notes: d.notes[voice.id].notes?.filter((n) => who[cells[Math.min(cells.length - 1, Math.round((n[0] + n[1]) * 50))]] === id) };
   for (const r of rows) {
     r.peaks = r.src.peaks.map((v, i) => (who[cells[Math.min(cells.length - 1, i * (100 / d.fine))]] === r.id ? v : 0));
-    r.notes = d.notes[r.src.id];
+    r.notes = sings(r.id);
     delete r.src;
   }
   for (const x of raw) {
@@ -64,7 +66,7 @@ export function model(d, { songs = [], little = [] }) {
       color: x === voice ? '#e0705f' : plain?.color || COLOR[x.kind],
       at: x.at && x.kind !== 'rest' && !left ? inside(x.at) : null,
       peaks: x === voice ? x.peaks.map((v, i) => (who[cells[Math.min(cells.length - 1, i * (100 / d.fine))]] === x.id ? v : 0)) : x.peaks,
-      notes: d.notes[x.id],
+      notes: x === voice ? sings(x.id) : d.notes[x.id],
       spare: left || x.kind === 'rest',
     });
   }
