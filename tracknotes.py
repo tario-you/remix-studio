@@ -25,6 +25,7 @@ import numpy as np, soundfile as sf
 S = os.path.join(os.path.dirname(os.path.abspath(__file__)), "songs/")
 SR, HOP = 22050, 256  # what the models hear, and a row every 12 ms
 TUNED = "Lead melody|Synth chords?|Synth swell|Plucked melody|Bright synth riff|Melody|Music loop|Piano|Guitar|Bells|Flute|Horn|Brass"
+TUNED += "|(Bright|Synth|Off-beat) stab|Fast plucks|Falling notes|Ringing note|Chimes|Ding|Beep"  # short, but they have a pitch
 HITS = "Beat|Drum fill|Drum roll|Other drums"
 KINDS = ("kick", "snare", "clap", "hat", "other")
 GOOD = 0.9  # of ten notes written down nine have to be right
@@ -1033,6 +1034,9 @@ def put(W, keys):
         assert set(x) <= ids, k
         write_json(f"{S}_library/orig/{k}/track-notes.json", x)
         print(k, {i: len(v.get("notes", v.get("hits"))) for i, v in x.items()})
+        bare = [r["t"] for r in read(f"{S}_library/orig/{k}/tracks.json")["tracks"] if what(r) and not any(x.get(r["id"], {}).values())]
+        if bare:
+            print(k, "has rows with no notes:", bare)
 
 
 if __name__ == "__main__":
