@@ -485,8 +485,7 @@ async function addSong(f) {
     const m = all.match(/^OK (\S+)/m);
     if (!m) throw new Error(all.match(/^ERR (.*)/m)?.[1] || 'That song could not be added');
     say('');
-    await open(m[1]);
-    save();
+    library.show(m[1]);
   } catch (e) {
     say(e.message);
     setTimeout(() => say(''), 5000);
@@ -1634,8 +1633,16 @@ cv.addEventListener(
   },
   { passive: false },
 );
+// on the song page the space bar is for the song shown there, whatever was clicked last, and never for the remix behind it
+const onSongs = (e) => e.code === 'Space' && library.S.shown && !e.target.closest?.('input:not([type=range]),textarea');
 addEventListener('keydown', (e) => {
-  if (!S.p || (e.target.closest?.('#library,#note,#sounds') && e.code !== 'Escape')) return;
+  if (!onSongs(e)) return;
+  e.preventDefault();
+  if (!e.repeat) library.space();
+});
+addEventListener('keyup', (e) => onSongs(e) && e.preventDefault()); // or the button in focus is pressed as well
+addEventListener('keydown', (e) => {
+  if (!S.p || ((library.S.shown || e.target.closest?.('#library,#note,#sounds')) && e.code !== 'Escape')) return;
   const m = e.metaKey || e.ctrlKey,
     k = S.p.clips.find((c) => c.id === S.sel);
   if (e.code === 'Space') {
@@ -1790,9 +1797,9 @@ function frame() {
   cx.setTransform(d, 0, 0, d, 0, 0);
   overlay(cx, S, L);
 }
-const all = await J('/api/songs');
-if (all.length) await open(q.get('song') && all.some((s) => s.id === q.get('song')) ? q.get('song') : all[0].id);
-if (!all.length || sessionStorage.getItem('song')) library.show(); // the second: the page took new code by itself
+// the songs come first; a remix opens from the song it is made of (or from ?remix=ID)
+if (q.get('remix')) await open(q.get('remix'));
+else await library.show(q.get('song'));
 requestAnimationFrame(frame);
 window.studio = {
   example,

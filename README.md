@@ -1,10 +1,23 @@
 # tiktok-dj-mix
 
-Make the DJ remixes you hear on TikTok and Douyin. Drop in a song and get a slowed 氛围感 version that starts on the best part, laid out like FL Studio, so you can see, hear and change every layer. Then add voices, keyboards and beats, and export an MP4.
+Reverse-engineer a sound. Give it a song or a TikTok or Douyin DJ mix and it takes it apart: every stem, every shout and effect, the songs and samples hidden inside, the words, and the notes. Each one gets a track of its own that you can hear alone, mute, or turn up and down while it plays.
 
-![The studio with a song loaded](docs/screenshot.png)
+![A DJ mix taken apart: its words on top, and a row for every track](docs/screenshot.png)
 
-It runs on your own computer. Your songs are never uploaded anywhere.
+The picture shows a made-up mix, drawn for this page. Everything runs on your own computer. Your songs are never uploaded anywhere.
+
+## What you get from a song
+
+| | |
+|---|---|
+| **Tracks** | Voice, echo, drums, bass, piano, guitar, strings and synths. In a DJ mix also each shout, chop, riser, drum fill and melody the DJ put in, and one track with everything that is left, so nothing you hear is missing from the page |
+| **Mute, Solo, volume** | On every track, while it plays. Your settings stay with the song; **Reset** puts them back |
+| **Words** | Always on screen. What is sung or said right now lights up, with the song it comes from. Press a line to hear it from there |
+| **Notes** | The switch at the top right shows twelve seconds up close: the notes of each melody, chord and bass line |
+| **The original songs in it** | For a DJ mix: which songs it is made of, when each one plays, the exact piece the DJ took, and that song's own stems |
+| **Search** | By title, singer, or any line of the lyrics |
+
+Space plays and stops the song on the page. **Add a file** takes apart a song of your own: its stems and notes come by themselves. The words, the songs inside a mix and the separate shouts and effects come from the scripts under [Real vocals](#real-vocals).
 
 ## Run it
 
@@ -18,7 +31,7 @@ brew install node uv ffmpeg rubberband
 git clone https://github.com/tario-you/tiktok-dj-mix && cd tiktok-dj-mix && npm start
 ```
 
-Open http://localhost:4317 in Chrome and drop a song on the page. The first song downloads the stem and beat models, so it takes longer.
+Open http://localhost:4317 in Chrome and press **Add a file**. The first song downloads the stem and beat models, so it takes longer.
 
 To start it from anywhere, put the `remix` command on your path once, from inside the folder:
 
@@ -28,7 +41,11 @@ ln -s "$PWD/remix" /usr/local/bin/remix
 
 Then `remix` starts the studio if it is off and opens it, and `remix stop` turns it off. While it is on, it comes back by itself if it crashes.
 
-## What it does to a song
+## The playground
+
+**Remix this song** opens the song in the playground: an FL Studio style screen where you build your own version, slowed, with new notes, beats and DJ clips. **‹ Songs** brings you back.
+
+What it does to a song when you open it there:
 
 1. Splits it into vocals, piano, guitar, bass, drums and the rest, and takes the echo out of the voice into its own layer.
 2. Finds the tempo, the chords and the hook.
@@ -40,12 +57,12 @@ It starts clean on purpose. Held synth, strings, 808, guzheng, risers, a DJ kick
 
 Then you change what you want and press **Export MP4**. The video is the studio itself, playing.
 
-## Controls
+### Controls
 
 | Do this | To get this |
 |---|---|
 | Space | Play or pause |
-| **Songs** | Pick what to remix: the hottest songs, your own list, or the ones already split into layers |
+| **‹ Songs** | Back to the songs and their tracks |
 | Drag BPM, Key or Voice up and down | Change speed, pitch, or how male or female the voice sounds, each on its own |
 | **Adjust**, or the sliders beside each track | One slider for speed and pitch, heard as you drag, plus reverb, echo and volume. **Pitch on its own** changes speed, pitch and tone apart, but softens the voice. Every effect starts off |
 | **Sounds** | Press play to hear a sound on your song's chorus, then switch it on or slide it up to keep it |
@@ -71,7 +88,7 @@ Then you change what you want and press **Export MP4**. The video is the studio 
 
 ## Songs
 
-**Songs** opens the library: every song with its cover, and beside the list the song you pick. The studio finds and downloads every song on your lists by itself, so there is nothing to fetch. Press a cover to hear the song from its best part. The songs with the most stems come first, counting those of the songs inside a mix; a top ten keeps its own order. Pick a song to hear each of its parts (voice, music, drums, bass) and read its lyrics, and press **Remix this song** to open it. A DJ mix shows the songs it is made of: a strip with when each is heard, and each song's own parts. Where the exact piece of the original that the DJ took is known, Play repeats just that piece, and **Whole song** plays all of it. The search box finds songs by title, singer or a line of the lyrics. When a DJ's edit is nowhere, you get another version. You can also add a file of your own.
+The site opens on the library: every song with its cover, and beside the list the song you pick, taken apart. The studio finds and downloads every song on your lists by itself, so there is nothing to fetch. Press a cover to hear the song from its best part. The songs with the most stems come first, counting those of the songs inside a mix; a top ten keeps its own order. Under **The original songs in it**, where the exact piece that the DJ took is known, Play repeats just that piece, and **Whole song** plays all of it. When a DJ's edit is nowhere, you get another version.
 
 The lists are yours to fill, in `songs/_library/lists.json`:
 
@@ -105,6 +122,7 @@ uv run subtract.py --orig orig.webm --inst inst.m4a --out vocals.wav
 - `uv run bits.py --words=HEARD` then gives every piece the words its own song sings there. HEARD holds what each speech model heard in the original at each piece. A line of the published lyric is used only if it sounds like that; if none does, the piece shows what two models heard alike, and otherwise no words.
 - `uv run little.py KEY SPEC.json SOUND.flac` cuts out the little bits a DJ lays over the songs of the mix KEY, such as shouts, vocal chops and risers. SPEC lists what each one is and every place it is heard; SOUND is the layer of the mix it is cut from. The page then shows a row for each: play it alone, or press a block to hear the mix there. Long ones, such as his beat and bass, lie at the bottom of the timeline. An open page shows new finds within 15 seconds, and takes new code by itself once nothing plays.
 - `uv run sounds.py STEP DIR` finds the little bits that are not voices, in every mix at once: risers, crashes, whooshes, drum fills, stabs, and the DJ's own beat, bass line and tune. What comes back in the bars around is the beat; what does not is a little sound, and its shape names it. `pack` gathers the mixes in DIR, `split` and `band` run on a computer with an NVIDIA card, `find` works anywhere, and `put` puts the sounds on the page.
+- `uv run tracks.py STEP DIR` makes one audio file for every track of a mix: each shout, effect, drum part, bass and tune, the singing, and the rest. They add up to the DJ's file, sample for sample, so muting one takes exactly that away. `split` runs on a computer with an NVIDIA card; `make` shares each layer out: rushing air to risers and crashes, what does not come back in the bars around to fills and stabs, and two tunes at once by the overtones of their notes; `check` adds them up and measures each track's places with and without it; `put` puts them on the page. Both scripts read the DJ file that plays, the one `songs/_library/src/KEY.json` names, and `put` refuses what was cut from another.
 - `uv run tracknotes.py STEP DIR` writes down what is played in every track of a mix: the notes of each tune, chord part and bass line, the tune the singer sings, and every kick, snare, clap and hat. Two models listen ([Basic Pitch](https://github.com/spotify/basic-pitch) and [YourMT3](https://github.com/mimbres/YourMT3)), and a note stays only if the sound itself has it. `learn` sets how sure is sure enough on made-up mixes whose notes are known; `write` plays the notes back as plain tones and compares them with the track, beside the same notes moved by a few half tones or by a moment. `listen` needs an NVIDIA card.
 - `python3 covers.py` finds the cover of every song in the library, and of every song inside a mix.
 - For many songs, `gather.py --library DIR` only looks and downloads, which is light; `stems.py --judge` measures the folders it filled, on another computer if you like; `gather.py --settle DIR` puts what won in place.
