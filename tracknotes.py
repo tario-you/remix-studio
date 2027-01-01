@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10,<3.12"
-# dependencies = ["numpy<2", "scipy", "soundfile", "soxr", "librosa"]
+# dependencies = ["numpy<2", "scipy", "soundfile", "soxr", "librosa", "numba<0.61", "scikit-learn==1.7.2"]  # a newer numba crashed the pitch meter; trust.pkl is of that scikit-learn
 # ///
 """tracknotes.py STEP DIR [KEY ...]  -> what is played in every track of a DJ mix: the notes of each tune, chord part and bass line, the notes
 sung, and every hit of the drums
