@@ -789,28 +789,28 @@ def inside(N, at):
 
 
 def one(a):
+    """the notes of one track, and how well they hold"""
     import pickle
 
-    W, k = a
+    W, k, n = a
     d, trust = f"{W}/ears/{k}", pickle.load(open(W + "/trust.pkl", "rb"))
-    meta, rows = read(d + "/meta.json"), {x["id"]: x for x in read(f"{W}/tracks/{k}.json")}
+    m, rows = read(d + "/meta.json")[n], {x["id"]: x for x in read(f"{W}/tracks/{k}.json")}
     out, how = {}, {}
-    for n, m in meta.items():
-        if m["kind"] == "drums":
-            times, X, M, rise = strikes(d, n)
-            H = []
-            for kind in KINDS:
-                clf, least = trust[kind]
-                p = clf(X)[:, 1]
-                H += [[when(rise, t, kind), kind, i] for i, (t, v) in enumerate(zip(times, p)) if v >= least]
-            col = dict(kick=7, snare=8, clap=8, hat=9, other=6)
-            top = {q: np.percentile([X[i, c] for _, r, i in H if r == q], 95) for q, c in col.items() if any(r == q for _, r, _ in H)}
-            H = sorted([t, kind, float(np.clip(10 ** ((X[i, col[kind]] - top[kind]) * 10 / 40), 0.05, 1))] for t, kind, i in H)
-            for i in m["ids"]:
-                h = [[round(t, 3), q, round(v, 2)] for t, q, v in H if any(a - 0.02 <= t < b for a, b in rows[i]["at"])]
-                out[i] = {"hits": h}
-                how[i] = dict(t=rows[i]["t"], n=len(h), **proof_hits(rise, h, rows[i]["at"]))
-            continue
+    if m["kind"] == "drums":
+        times, X, M, rise = strikes(d, n)
+        H = []
+        for kind in KINDS:
+            clf, least = trust[kind]
+            p = clf(X)[:, 1]
+            H += [[when(rise, t, kind), kind, i] for i, (t, v) in enumerate(zip(times, p)) if v >= least]
+        col = dict(kick=7, snare=8, clap=8, hat=9, other=6)
+        top = {q: np.percentile([X[i, c] for _, r, i in H if r == q], 95) for q, c in col.items() if any(r == q for _, r, _ in H)}
+        H = sorted([t, kind, float(np.clip(10 ** ((X[i, col[kind]] - top[kind]) * 10 / 40), 0.05, 1))] for t, kind, i in H)
+        for i in m["ids"]:
+            h = [[round(t, 3), q, round(v, 2)] for t, q, v in H if any(a - 0.02 <= t < b for a, b in rows[i]["at"])]
+            out[i] = {"hits": h}
+            how[i] = dict(t=rows[i]["t"], n=len(h), **proof_hits(rise, h, rows[i]["at"]))
+    else:
         h = Heard(d, n, m)
         if m["kind"] == "voice":
             N, Q = sung(h), None
@@ -833,10 +833,7 @@ def one(a):
         elif not holds(h):
             h["out"] = len(out[i]["notes"])
             out[i]["notes"] = []
-    os.makedirs(W + "/out", exist_ok=True)
-    write_json(f"{W}/out/{k}-check.json", how)
-    write_json(f"{W}/out/{k}.json", out)
-    return k, how
+    return out, how
 
 
 STEPS = (-6, -5, -4, -3, -2, -1, 1, 2, 3, 4, 5, 6)
@@ -947,8 +944,13 @@ def holds(h):
 
 def write(W, keys):
     ks = [k for k in mixes(W, keys) if heard(W, k) and not os.path.exists(f"{W}/made/{k}.json")]
+    os.makedirs(W + "/out", exist_ok=True)
     with ProcessPoolExecutor(max(1, os.cpu_count() // 2)) as p:
-        for k, how in p.map(one, [(W, k) for k in ks]):
+        every = {k: [p.submit(one, (W, k, n)) for n in read(f"{W}/ears/{k}/meta.json")] for k in ks}
+        for k, tracks in every.items():
+            out, how = ({i: v for t in tracks for i, v in t.result()[z].items()} for z in (0, 1))
+            write_json(f"{W}/out/{k}-check.json", how)
+            write_json(f"{W}/out/{k}.json", out)
             print(k)
             for i, h in how.items():
                 print("  ", i, *(f"{a}={b}" for a, b in h.items()), flush=True)
