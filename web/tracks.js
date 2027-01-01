@@ -44,10 +44,17 @@ export function model(d, { songs = [], little = [] }) {
     return inside(at.filter(([a, b]) => b - a > 0.1));
   };
   const inside = (at) => (at || []).map(([a, b]) => [Math.max(0, a), Math.min(b, d.dur)]).filter(([a, b]) => b > a);
-  // a place marked where its track holds no sound is left out
+  // a marked place begins and ends where its track can be heard, and one with no sound is left out
   const loud = (id, at) => {
     const p = d.cut && raw.find((r) => r.id === id.split(':').at(-1))?.peaks;
-    return inside(at).filter(([a, b]) => !p || p.slice(Math.floor(a * d.fine), Math.ceil(b * d.fine) + 1).some((v) => v > 1));
+    return inside(at).flatMap(([a, b]) => {
+      if (!p) return [[a, b]];
+      let i = Math.floor(a * d.fine),
+        j = Math.min(p.length, Math.ceil(b * d.fine) + 1);
+      while (i < j && p[i] < 2) i++;
+      while (j > i && p[j - 1] < 2) j--;
+      return i < j ? [[Math.max(a, i / d.fine - 0.04), Math.min(b, j / d.fine + 0.04)]] : [];
+    });
   };
   if (voice) {
     const mine = songs.map((x, i) => ({ x, i, at: inside(x.at) })).filter(({ x, at }) => at.length && !(x.bits?.length && x.bits.every((b) => b.part === 'music')));
