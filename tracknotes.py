@@ -886,6 +886,7 @@ def proof(h, g, at):
     again = twice(a, g, at)
     return dict(
         **({"twice": again} if again else {}),
+        **({"pitch_far": round(max(v for s, v in steps.items() if abs(s) > 1), 3)} if h.m["kind"] == "bass" else {}),
         pitch=round(like(0), 3),
         pitch_moved=round(max(steps.values()), 3),
         by=max(steps, key=steps.get),
@@ -940,7 +941,8 @@ def holds(h):
     """do the notes fit the track better where they are than moved, both by half tones and by moments?"""
     if "hits" in h:
         return [q for q, (n, here, moved) in h["hits"].items() if here <= moved * 1.1 or here < 6]
-    return h["n"] > 0 and h["pitch"] > h["pitch_moved"] + 0.08 and h["start"] > h["start_moved"]
+    # the thump of a low note smears it over the next key too, so a bass has to beat that one only by a little
+    return h["n"] > 0 and h["pitch"] > max(h["pitch_moved"], h["pitch_far"] + 0.08 if "pitch_far" in h else h["pitch_moved"] + 0.08) and h["start"] > h["start_moved"]
 
 
 def write(W, keys):
