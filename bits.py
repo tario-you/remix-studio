@@ -70,6 +70,36 @@ def moved(F, half):
     return G
 
 
+def on_a_line(F, L, a, b, Z):
+    """How much of a piece (seconds a to b of F) runs on one straight line through the recording Z, at its best speed and pitch:
+    about 1 where the same thing is sung or played, 0.1 to 0.5 by chance, however alike two songs sound."""
+    i, j, best = int(a * 50), int(b * 50), (0,)
+    for s in np.arange(0.88, 1.13, 0.02):
+        m = int(round((j - i) * s))
+        at = np.linspace(0, j - i - 1, m).round().astype(int)
+        if len(Z) - m < 2:
+            continue
+        w = (np.clip(L[i:j], 0, 1) ** 0.5 + 1e-3)[at]
+        for p in range(-7, 8):
+            T = Z @ (moved(F[i:j][at], p) * (w / w.sum())[:, None]).T
+            fit = np.lib.stride_tricks.as_strided(T, (len(Z) - m, m), (T.strides[0], sum(T.strides))).sum(1)
+            best = max(best, (float(fit.max()), int(fit.argmax()), float(s), p))
+    if len(best) < 2:
+        return 0.0
+    (_, q0, s, p), off = best, []
+    for c in range(i + 6, j - 5, 3):
+        X = moved(F[np.linspace(c - 6, c + 6, int(round(12 * s)) + 1).round().astype(int)], p)
+        near = [(float((Z[q : q + len(X)] * X).sum()), d) for d in range(-8, 9) if 0 <= (q := int(round(q0 + (c - 6 - i) * s + d))) <= len(Z) - len(X)]
+        off += [max(near)[1]] if near else []
+    return float((np.abs(np.array(off) - np.median(off)) <= 1).mean()) if off else 0.0
+
+
+def same_song(x, y, n=8):
+    """Is y the song x, sung again perhaps? Two recordings of one song share whole pieces; another song under the same title has none."""
+    (F, L), (Z, _) = look(x), look(y)
+    return sum(on_a_line(F, L, a, a + 3, Z) >= 0.8 for a in np.linspace(0.2, 0.85, n) * len(F) / 50) >= 2
+
+
 def tempo(m, ml, o, ol, speeds, halves, n):
     """(score, speed, half semitones) at which windows of the mix agree best with some place in the original"""
     w = int(2.4 * FPS)
