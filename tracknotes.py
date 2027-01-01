@@ -15,7 +15,7 @@ put DIR     into songs/_library/orig/KEY/track-notes.json: {ID: {"notes": [[star
 A note is kept only if the sound itself has it: its pitch stands out from the ones beside it, and it starts when the note does. Nothing is moved
 to a grid."""
 
-import json, os, re, shutil, sys
+import glob, hashlib, json, os, re, shutil, sys
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
 for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
@@ -24,7 +24,22 @@ import numpy as np, soundfile as sf
 
 S = os.path.join(os.path.dirname(os.path.abspath(__file__)), "songs/")
 SR, HOP = 22050, 256  # what the models hear, and a row every 12 ms
-TUNED = ("Lead melody", "Synth chords", "Synth chord", "Synth swell", "Plucked melody", "Bright synth riff", "Melody", "Music loop", "Piano", "Guitar", "Bells", "Flute", "Horn", "Brass")
+TUNED = (
+    "Lead melody",
+    "Synth chords",
+    "Synth chord",
+    "Synth swell",
+    "Plucked melody",
+    "Bright synth riff",
+    "Melody",
+    "Music loop",
+    "Piano",
+    "Guitar",
+    "Bells",
+    "Flute",
+    "Horn",
+    "Brass",
+)
 HITS = ("Beat", "Drum fill", "Drum roll")
 KINDS = ("kick", "snare", "clap", "hat", "other")
 GOOD = 0.9  # of ten notes written down nine have to be right
@@ -40,7 +55,17 @@ def write_json(f, x):
 def what(x):
     t = re.sub(r"[ \d]+$", "", x["t"])
     kind = None if t.startswith("Other ") else x.get("kind")
-    return "voice" if x["id"] == "voice" else "bass" if t == "Bass line" or kind == "bass" else "drums" if t in HITS else "tune" if t in TUNED or kind == "tune" else None
+    return (
+        "voice"
+        if x["id"] == "voice"
+        else "bass"
+        if t == "Bass line" or kind == "bass"
+        else "drums"
+        if t in HITS or re.search(r": (drums|beat)$", t)
+        else "tune"
+        if t in TUNED or kind == "tune"
+        else None
+    )
 
 
 def mixes(W, keys):
@@ -53,6 +78,7 @@ def gather(W, keys):
         os.makedirs(f"{W}/tracks/{k}", exist_ok=True)
         for x in t:
             shutil.copy2(f"{S}{k}/tracks/{x['id']}.flac", f"{W}/tracks/{k}/{x['id']}.flac")
+            x["size"] = os.path.getsize(f"{W}/tracks/{k}/{x['id']}.flac")  # so that a track made again is heard again
         write_json(f"{W}/tracks/{k}.json", t)
         print(k, len(t), "tracks")
 
@@ -60,17 +86,14 @@ def gather(W, keys):
 # ---- listen
 
 
-def apart(rows):
-    """tracks that never sound at once can share a file: the least files that keep the others apart"""
-    out = []
-    for x in sorted(rows, key=lambda x: -sum(b - a for a, b in x["at"])):
-        for g in out:
-            if not any(a < d and c < b for y in g for a, b in y["at"] for c, d in x["at"]):
-                g.append(x)
-                break
-        else:
-            out.append([x])
-    return out
+def rows_of(W, k):
+    return hashlib.md5(open(f"{W}/tracks/{k}.json", "rb").read()).hexdigest()
+
+
+def heard(W, k):
+    """was this mix heard as it is now?"""
+    f = f"{W}/ears/{k}/done"
+    return os.path.exists(f) and open(f).read().strip() in ("", rows_of(W, k))
 
 
 def lean(x):
@@ -101,36 +124,46 @@ def off_pitch(v):
 
 
 def cut(a):
-    """the files the models listen to. Music that lies between two pitches is heard a second time, half a half tone lower"""
+    """the files the models listen to, one or two for every track. Music that lies between two pitches is heard a second time, half a half tone
+    lower. A track that sounds as it did the last time keeps what was heard in it"""
     import soxr
 
     W, k = a
-    o, meta = f"{W}/ears/{k}", {}
-    if os.path.exists(o + "/meta.json"):
-        return k, read(o + "/meta.json")
+    o, meta, was = f"{W}/ears/{k}", {}, rows_of(W, k)
     os.makedirs(o, exist_ok=True)
-    rows, way = read(f"{W}/tracks/{k}.json"), 0
-    for kind in ("tune", "bass", "voice"):  # a mix is sped up or slowed as a whole, so all its tracks tell its pitch together
-        for x in rows:
-            if what(x) == kind:
-                v = lean(soxr.resample(sf.read(f"{W}/tracks/{k}/{x['id']}.flac", dtype="f4", always_2d=True)[0].mean(1), 44100, SR))
-                way = way + v * (0.3 if kind == "voice" else 1)
-    t = off_pitch(way)
+    rows, way = [x for x in read(f"{W}/tracks/{k}.json") if what(x)], 0
+    full = {x["id"]: sf.read(f"{W}/tracks/{k}/{x['id']}.flac", dtype="f4", always_2d=True)[0].mean(1) for x in rows}
+    low = {i: soxr.resample(x, 44100, SR) for i, x in full.items()}
+    for x in rows:  # a mix is sped up or slowed as a whole, so all its tracks tell its pitch together
+        if what(x) != "drums":
+            way = way + lean(low[x["id"]]) * (0.3 if what(x) == "voice" else 1)
+    t = off_pitch(way) if np.ndim(way) else np.zeros(1)
     half = np.abs(t) > 0.25
-    for kind in ("tune", "bass", "drums", "voice"):
-        for i, g in enumerate(apart([x for x in rows if what(x) == kind])):
-            x = sum(sf.read(f"{W}/tracks/{k}/{y['id']}.flac", dtype="f4", always_2d=True)[0].mean(1) for y in g)
-            n = f"{kind}{i}"
-            if kind == "drums":
-                sf.write(f"{o}/{n}-full.flac", x, 44100)
-            x = soxr.resample(x, 44100, SR)
-            runs = [0] if kind == "drums" else [r for r, on in ((0, (~half).mean() > 0.02), (1, half.mean() > 0.02)) if on]
-            sf.write(f"{o}/{n}-0.wav", x, SR, subtype="PCM_16")
-            if 1 in runs:
-                sf.write(f"{o}/{n}-1.wav", soxr.resample(x, SR, SR * 2 ** (0.5 / 12)), SR, subtype="PCM_16")
-            meta[n] = dict(kind=kind, ids=[y["id"] for y in g], tune=t.tolist(), runs=runs, sec=len(x) / SR)
+
+    def keep(f, y, sr, old):
+        """writes it, unless it is there already, a hundredth off at most"""
+        if os.path.exists(f):
+            z = sf.read(f, dtype="f4")[0]
+            if len(z) == len(y) and np.sqrt(((z - y) ** 2).mean()) < max(1e-4, 0.01 * np.sqrt((z**2).mean())):
+                return
+        for g in old:
+            os.remove(g)
+        sf.write(f, y, sr, subtype="PCM_16")
+
+    for x in rows:
+        kind, y = what(x), low[x["id"]]
+        n = f"{kind}-{x['id']}"
+        if kind == "drums":
+            keep(f"{o}/{n}-full.flac", full[x["id"]], 44100, glob.glob(f"{o}/{n}-*.flac"))
+        runs = [0] if kind == "drums" else [r for r, on in ((0, (~half).mean() > 0.02), (1, half.mean() > 0.02)) if on]
+        for r in {0, *runs}:
+            keep(f"{o}/{n}-{r}.wav", soxr.resample(y, SR, SR * 2 ** (0.5 / 12)) if r else y, SR, glob.glob(f"{o}/{n}-{r}-*") + ([] if r else glob.glob(f"{o}/{n}-f0.npy")))
+        meta[n] = dict(kind=kind, ids=[x["id"]], tune=t.tolist(), runs=runs, sec=len(y) / SR)
     write_json(o + "/meta.json", meta)
-    return k, meta
+    for f in os.listdir(o):
+        if f not in ("meta.json", "done") and not any(f.startswith(n + "-") for n in meta):
+            os.remove(f"{o}/{f}")
+    return k, meta, was
 
 
 def basic(a):
@@ -138,6 +171,12 @@ def basic(a):
     f, r = a
     if os.path.exists(f[:-4] + "-bp.npz"):
         return
+    import functools, onnxruntime
+
+    if not hasattr(basic, "m"):  # one thread each: there is one of these for every core
+        o = onnxruntime.SessionOptions()
+        o.intra_op_num_threads = 1
+        onnxruntime.InferenceSession = functools.partial(onnxruntime.InferenceSession, sess_options=o)
     from basic_pitch import FilenameSuffix, build_icassp_2022_model_path
     from basic_pitch.inference import Model, predict
 
@@ -151,7 +190,7 @@ def listen(W, keys):
     W = os.path.abspath(W)
     with ProcessPoolExecutor(max(1, os.cpu_count() - 4)) as p:
         got = list(p.map(cut, [(W, k) for k in mixes(W, keys)]))
-        f = [(f"{W}/ears/{k}/{n}-{r}.wav", x["kind"]) for k, m in got for n, x in m.items() for r in x["runs"]]
+        f = [(f"{W}/ears/{k}/{n}-{r}.wav", x["kind"]) for k, m, _ in got for n, x in m.items() for r in x["runs"]]
         soft = [p.submit(basic, (g, 0)) for g, kind in f if kind in ("tune", "bass")]
         import multiprocessing as mp
 
@@ -162,11 +201,11 @@ def listen(W, keys):
             if any(q.exitcode for q in some):
                 sys.exit(what.__name__ + " stopped early")
 
-        run(drums, [[f"{W}/ears/{k}/{n}" for k, m in got for n, x in m.items() if x["kind"] == "drums"]])
+        run(drums, [[f"{W}/ears/{k}/{n}" for k, m, _ in got for n, x in m.items() if x["kind"] == "drums"]])
         run(words, [[g for g, _ in f][i::4] for i in range(4)])  # YourMT3 mostly waits for itself
         [s.result() for s in soft]
-    for k, _ in got:
-        open(f"{W}/ears/{k}/done", "w").close()
+    for k, _, was in got:
+        open(f"{W}/ears/{k}/done", "w").write(was)
         print("heard", k, flush=True)
 
 
@@ -193,9 +232,14 @@ def drums(W, files):
         if os.path.exists(f + "-toms.flac"):
             continue
         x = np.repeat(sf.read(f + "-full.flac", dtype="f4", always_2d=True)[0], 2, 1).T
+        on = np.repeat([np.abs(x[0, i : i + 88200]).max() > 1e-3 for i in range(0, x.shape[1], 44100)], 44100)[: x.shape[1]]  # not the silence
+        on[:-44100] |= on[44100:].copy()
+        on[44100:] |= on[:-44100].copy()
         with torch.inference_mode():
-            for n, y in demix(c, m, x, "cuda", "htdemucs").items():
-                sf.write(f"{f}-{n}.flac", np.clip(y.mean(0), -1, 1), 44100, subtype="PCM_16")
+            for n, y in demix(c, m, x[:, on], "cuda", "htdemucs").items() if on.any() else [(n, x[:, :0]) for n in ("kick", "snare", "cymbals", "toms")]:
+                z = np.zeros(x.shape[1], "f4")
+                z[on] = np.clip(y.mean(0), -1, 1)
+                sf.write(f"{f}-{n}.flac", z, 44100, subtype="PCM_16")
     os.chdir(here)
     for n in [n for n in sys.modules if n.split(".")[0] in ("utils", "models")]:
         del sys.modules[n]  # YourMT3 has its own "utils"
@@ -214,7 +258,10 @@ def words(W, files):
     os.chdir(f"{W}/ymt3")
     from model_helper import load_model_checkpoint, merge_zipped_note_events_and_ties_to_notes, mix_notes, slice_padded_array
 
-    m = load_model_checkpoint(args="mc13_256_g4_all_v7_mt3f_sqr_rms_moe_wf4_n8k2_silu_rope_rp_b36_nops@last.ckpt -p 2024 -tk mc13_full_plus_256 -dec multi-t5 -nl 26 -enc perceiver-tf -sqr 1 -ff moe -wf 4 -nmoe 8 -kmoe 2 -act silu -epe rope -rp 1 -ac spec -hop 300 -atc 1 -pr bf16-mixed".split(), device="cuda")
+    m = load_model_checkpoint(
+        args="mc13_256_g4_all_v7_mt3f_sqr_rms_moe_wf4_n8k2_silu_rope_rp_b36_nops@last.ckpt -p 2024 -tk mc13_full_plus_256 -dec multi-t5 -nl 26 -enc perceiver-tf -sqr 1 -ff moe -wf 4 -nmoe 8 -kmoe 2 -act silu -epe rope -rp 1 -ac spec -hop 300 -atc 1 -pr bf16-mixed".split(),
+        device="cuda",
+    )
     sr, n = m.audio_cfg["sample_rate"], m.audio_cfg["input_frames"]
     for f in files:
         if os.path.exists(f[:-4] + "-mt.json"):
@@ -223,11 +270,17 @@ def words(W, files):
         out = []
         for sh in (0, n // 2):
             s = slice_padded_array(np.pad(x, ((0, 0), (sh, 0))), n, n).astype("f4")
+            loud = np.abs(s).reshape(len(s), -1).max(1) > 1e-3
+            go = np.flatnonzero(loud | np.r_[False, loud[:-1]])  # not the silence, but for its first window, where held notes end
+            if not len(go):
+                out.append([])
+                continue
+            s = s[go]
             with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
                 tok, _ = m.inference_file(bsz=32, audio_segments=torch.from_numpy(s).cuda().unsqueeze(1))
             per = []
             for ch in range(m.task_manager.num_decoding_channels):
-                z = m.task_manager.detokenize_list_batches([t[:, ch, :] for t in tok], [n * i / sr for i in range(len(s))], return_events=True)[0]
+                z = m.task_manager.detokenize_list_batches([t[:, ch, :] for t in tok], [n * i / sr for i in go], return_events=True)[0]
                 per.append(merge_zipped_note_events_and_ties_to_notes(z)[0])
             out.append([[int(q.program), bool(q.is_drum), round(float(q.onset) - sh / sr, 3), round(float(q.offset) - sh / sr, 3), int(q.pitch)] for q in mix_notes(per)])
         write_json(f[:-4] + "-mt.json", out)
@@ -247,7 +300,9 @@ def looks(x):
     """how loud every pitch is at every moment, in dB, three rows to a half tone: once sharp in pitch, once sharp in time"""
     import librosa
 
-    f = lambda s: 20 * np.log10(np.abs(librosa.cqt(x, sr=SR, hop_length=HOP, fmin=440 * 2 ** ((LOW - 69) / 12), n_bins=288, bins_per_octave=36, filter_scale=s)).T.astype("f4") + 1e-5)
+    f = lambda s: (
+        20 * np.log10(np.abs(librosa.cqt(x, sr=SR, hop_length=HOP, fmin=440 * 2 ** ((LOW - 69) / 12), n_bins=288, bins_per_octave=36, filter_scale=s)).T.astype("f4") + 1e-5)
+    )
     return f(1.0), f(0.5)
 
 
@@ -332,7 +387,8 @@ def facts(h, C):
     """what the sound says about each note"""
     L, Q = looks(h.x)
     n, X = len(L), []
-    top, loud = L.max(1), np.percentile(L.max(1), 95)
+    top = L.max(1)
+    loud = np.percentile(top[top > top.max() - 60], 95)
     at = lambda M, i, j, p: M[max(0, i) : max(i + 1, j), np.clip(int(round((p - LOW) * 3)) + np.arange(-1, 2), 0, 287)].max(1) if i < n else np.array([-100.0])
     starts = np.array([c[0] for c in C])
     said = np.array([c[4] > 0 for c in C])  # where YourMT3 hears nothing for seconds, its silence says nothing about a note
@@ -356,11 +412,38 @@ def facts(h, C):
         past = [c for c in before[m] if c[0] < a - 0.02]
         ago, still = (a - past[-1][0], past[-1][1] - a) if past else (3.0, -3.0)
         u = at(Q, s - 16, s + 8, p) if s >= 16 else np.zeros(1)
-        new = [near(s, p + 12) / 10, near(s, p + 19) / 10, float(swell[max(0, s - 2) : s + 5].max()) / 10 if s < n else 0, min(ago, 3.0), np.clip(still, -1, 1), float(u[:12].max() - u[8:18].min()) / 10 if len(u) > 20 else 0,
-               float(u[-8:].max() - u[:8].max()) / 10 if len(u) > 20 else 2, float(z["onset"][max(0, g - 4) : g + 5, max(0, w - 1) : w + 2].mean()) if z and 0 <= w < 88 and g < len(z["onset"]) else 0]
+        new = [
+            near(s, p + 12) / 10,
+            near(s, p + 19) / 10,
+            float(swell[max(0, s - 2) : s + 5].max()) / 10 if s < n else 0,
+            min(ago, 3.0),
+            np.clip(still, -1, 1),
+            float(u[:12].max() - u[8:18].min()) / 10 if len(u) > 20 else 0,
+            float(u[-8:].max() - u[:8].max()) / 10 if len(u) > 20 else 2,
+            float(z["onset"][max(0, g - 4) : g + 5, max(0, w - 1) : w + 2].mean()) if z and 0 <= w < 88 and g < len(z["onset"]) else 0,
+        ]
         around = np.abs(starts - a) < 1.5
-        X.append([*new, on, held, i, j / 2, float(i and j), np.clip(v - max(lv(p - 1), lv(p + 1)), -10, 15) / 10, np.clip(rise, -5, 25) / 10, np.clip(v - top[s:e].mean() if s < n else -40, -40, 0) / 10,
-                  np.clip(v - loud, -50, 0) / 10, *(np.clip(v - lv(p - o), -20, 20) / 10 for o in (12, 19, 24)), np.clip(v - lv(p + 12), -20, 20) / 10, np.log(max(b - a, 0.03)), min(6, (abs(starts - a) < 0.04).sum()) / 3, (m - 60) / 12, said[around].mean(), float((abs(h.f0[s : e + 1] - p) < 0.6).mean()) if h.f0 is not None and s < len(h.f0) else 0])
+        X.append(
+            [
+                *new,
+                on,
+                held,
+                i,
+                j / 2,
+                float(i and j),
+                np.clip(v - max(lv(p - 1), lv(p + 1)), -10, 15) / 10,
+                np.clip(rise, -5, 25) / 10,
+                np.clip(v - top[s:e].mean() if s < n else -40, -40, 0) / 10,
+                np.clip(v - loud, -50, 0) / 10,
+                *(np.clip(v - lv(p - o), -20, 20) / 10 for o in (12, 19, 24)),
+                np.clip(v - lv(p + 12), -20, 20) / 10,
+                np.log(max(b - a, 0.03)),
+                min(6, (abs(starts - a) < 0.04).sum()) / 3,
+                (m - 60) / 12,
+                said[around].mean(),
+                float((abs(h.f0[s : e + 1] - p) < 0.6).mean()) if h.f0 is not None and s < len(h.f0) else 0,
+            ]
+        )
     X = np.nan_to_num(np.array(X, "f8").reshape(-1, 26))
     # Basic Pitch is less sure of some sounds than of others: a track's own plain notes say how sure it can be there
     plain = (X[:, 13] > 1.2) & (X[:, 14] > 1.5) & (X[:, 15] > -0.15) & (X[:, 17] > 1.5) & (X[:, 10] > 0)
@@ -434,7 +517,16 @@ def graded(a):
     r = [(e[0], e[1], e[2] + float(h.off(e[0]))) for e in N]
     same = lambda x, y: abs(x[0] - y[0]) < 0.06 and abs(x[2] - y[2]) < 0.5
     both = lambda x, Y: min(x[1] - x[0], sum(max(0, min(x[1], y[1]) - max(x[0], y[0])) for y in Y if abs(x[2] - y[2]) < 0.5))
-    return [len(r), sum(any(same(x, y) for y in t) for x in r), len(t), sum(any(same(x, y) for x in r) for y in t), sum(x[1] - x[0] for x in r), sum(both(x, t) for x in r), sum(y[1] - y[0] for y in t), sum(both(y, r) for y in t)]
+    return [
+        len(r),
+        sum(any(same(x, y) for y in t) for x in r),
+        len(t),
+        sum(any(same(x, y) for x in r) for y in t),
+        sum(x[1] - x[0] for x in r),
+        sum(both(x, t) for x in r),
+        sum(y[1] - y[0] for y in t),
+        sum(both(y, r) for y in t),
+    ]
 
 
 # the drums
@@ -458,7 +550,7 @@ def strikes(d, n):
     part = [env(sf.read(f"{d}/{n}-{q}.flac", dtype="f4")[0])[:, -1] for q in ("kick", "snare", "cymbals", "toms")]
     M = np.column_stack([full] + part)
     T = len(M)
-    top = np.percentile(M, 97, axis=0)
+    top = np.percentile(M[M[:, 6] > M[:, 6].max() - 60], 97, axis=0)  # of what is not silence
     was = np.array([np.pad(M, ((w, 0), (0, 0)), mode="edge")[:T] for w in (4, 6, 8)]).mean(0)
     now = np.maximum(M, np.pad(M, ((0, 2), (0, 0)), mode="edge")[2:])
     rise = np.clip(now - was, 0, 40) * (now > top - 36)
@@ -563,7 +655,9 @@ def learn(W, keys):
     ks = [k[:-5] for k in ks if os.path.exists(f"{W}/ears/{k[:-5]}/done")]
     with ProcessPoolExecutor(max(1, os.cpu_count() - 4)) as p:
         got, trust = list(p.map(lesson, [(W, k) for k in ks])), {}
-        real = list(p.map(seen, [(W, k) for k in sorted(os.listdir(W + "/ears")) if k not in ks and os.path.exists(f"{W}/ears/{k}/done") and not os.path.exists(f"{W}/made/{k}.json")]))
+        real = list(
+            p.map(seen, [(W, k) for k in sorted(os.listdir(W + "/ears")) if k not in ks and os.path.exists(f"{W}/ears/{k}/done") and not os.path.exists(f"{W}/made/{k}.json")])
+        )
         real = {q: np.concatenate([x for r in real for x in r.get(q, [])] or [np.zeros((0, 1))]) for q in ("tune", "bass")}
 
         def teach(kind):
@@ -587,7 +681,10 @@ def learn(W, keys):
             model = p.submit(Sure, X, y, w)
             if kind in ("tune", "bass"):
                 at = np.cumsum([0] + [len(a[2]) for a in g])
-                e = np.sum(list(p.map(graded, [(*r["all"][kind][:3], s[i:j], best[0], r["all"][kind][3], kind == "bass") for r, i, j in zip([r for r in got if kind in r], at, at[1:])])), 0)
+                e = np.sum(
+                    list(p.map(graded, [(*r["all"][kind][:3], s[i:j], best[0], r["all"][kind][3], kind == "bass") for r, i, j in zip([r for r in got if kind in r], at, at[1:])])),
+                    0,
+                )
                 say += f"\n   written down: {e[1] / e[0]:.0%} right in pitch and start, {e[3] / e[2]:.0%} of all found; {e[5] / e[4]:.0%} of the written time that pitch sounds, {e[7] / e[6]:.0%} of the sounding time is written"
             return kind, (model.result(), best[0]), say
 
@@ -597,7 +694,9 @@ def learn(W, keys):
                 print(say, flush=True)
     for kind in ("tune", "bass"):
         e = np.concatenate([r["late"][kind] for r in got if kind in r["late"]])
-        print(kind, "starts", np.percentile(e[:, 0] * 1000, (5, 25, 50, 75, 95)).round(), "ms after the true ones, ends", np.percentile(e[:, 1] * 1000, (5, 25, 50, 75, 95)).round())
+        print(
+            kind, "starts", np.percentile(e[:, 0] * 1000, (5, 25, 50, 75, 95)).round(), "ms after the true ones, ends", np.percentile(e[:, 1] * 1000, (5, 25, 50, 75, 95)).round()
+        )
     e = {q: np.concatenate([r["late"][q] for r in got if len(r["late"].get(q, []))]) for q in KINDS}
     print("hits", {q: np.percentile(v * 1000, (5, 50, 95)).round().tolist() for q, v in e.items()}, "ms after")
     pickle.dump(trust, open(W + "/trust.pkl", "wb"))
@@ -608,9 +707,10 @@ def lesson(a):
     d, T, out = f"{W}/ears/{k}", read(f"{W}/made/{k}.json"), {"late": {}, "all": {}}
     meta = read(d + "/meta.json")
     for kind, name in (("tune", "other"), ("bass", "bass")):
-        if kind + "0" not in meta:
+        n = next((n for n, m in meta.items() if m["kind"] == kind), None)
+        if not n:
             continue
-        h = Heard(d, kind + "0", meta[kind + "0"])
+        h = Heard(d, n, meta[n])
         C = h.notes()
         X, Q = facts(h, C)
         t = np.array([[q[0], q[1], q[2] + T["cents"] / 100] for q in T[name]])
@@ -625,9 +725,10 @@ def lesson(a):
         out[kind] = (X, y, len({(round(q[0], 2), q[2]) for q in T[name]}))
         h.x = h.bp = h.mt = None
         out["late"][kind], out["all"][kind] = np.array(late).reshape(-1, 2), (h, C, Q, t.tolist())
-    if "drums0" not in meta:
+    n = next((n for n, m in meta.items() if m["kind"] == "drums"), None)
+    if not n:
         return out
-    times, X, M, rise = strikes(d, "drums0")
+    times, X, M, rise = strikes(d, n)
     for kind in KINDS:
         t = np.array([q[0] for q in T["drums"] if (q[1] if q[1] in KINDS else "other") == kind])
         y = np.array([len(t) > 0 and abs(t - a).min() < 0.04 for a in times], float)
@@ -649,7 +750,7 @@ def sung(h):
     f0 = f0[: len(lv)]
     t = np.arange(len(f0)) * hop / SR
     p = 69 + 12 * np.log2(f0 / 440) - h.off(t)
-    on = ~np.isnan(p) & (lv > np.percentile(lv, 98) - 38)
+    on = ~np.isnan(p) & (lv > np.percentile(lv[lv > lv.max() - 60], 98) - 38)
     N = []
     for a, b, m, _, j, _ in h.notes(lambda g, d: not d and g in (100, 101)):
         i = slice(int((a + 0.02) * SR / hop), int((b - 0.01) * SR / hop) + 1)
@@ -783,7 +884,7 @@ def proof(h, g, at):
     up = np.maximum(np.pad(Q, ((0, 3), (0, 0)), mode="edge")[3:] - np.pad(Q, ((3, 0), (0, 0)), mode="edge")[:-3], 0)
     r = np.array([[q[0], (q[2] + float(h.off(q[0])) - LOW) * 3] for q in g])
     if h.m["kind"] == "bass":  # one note at a time, and so low that its pitch takes half a second to tell: how loud it is says when
-        w = np.sqrt(np.convolve(h.x**2, np.ones(512) / 512, "same")[:: HOP]) + 1e-5
+        w = np.sqrt(np.convolve(h.x**2, np.ones(512) / 512, "same")[::HOP]) + 1e-5
         w = np.maximum(20 * np.log10(w), 20 * np.log10(w.max()) - 40)
         up = np.repeat(np.maximum(np.pad(w, (0, 3), mode="edge")[3:] - np.pad(w, (3, 0), mode="edge")[:-3], 0)[:, None], 288, 1)
     start = lambda mv: float(up[np.clip(((r[:, 0] + mv) * FPS).round().astype(int), 0, len(up) - 1), np.clip(r[:, 1].round().astype(int), 0, 287)].mean())
@@ -794,7 +895,16 @@ def proof(h, g, at):
         play[int(p * SR / 512) : int(q * SR / 512) + 1] = True
     loud = A[:T].sum(1)
     again = twice(a, g, at)
-    return dict(**({"twice": again} if again else {}), pitch=round(like(0), 3), pitch_moved=round(max(steps.values()), 3), by=max(steps, key=steps.get), start=round(start(0), 2), start_moved=round(max(move.values()), 2), best_ms=max(fine, key=fine.get), covers=round(float(loud[on & play].sum() / (loud[play].sum() + 1e-9)), 2))
+    return dict(
+        **({"twice": again} if again else {}),
+        pitch=round(like(0), 3),
+        pitch_moved=round(max(steps.values()), 3),
+        by=max(steps, key=steps.get),
+        start=round(start(0), 2),
+        start_moved=round(max(move.values()), 2),
+        best_ms=max(fine, key=fine.get),
+        covers=round(float(loud[on & play].sum() / (loud[play].sum() + 1e-9)), 2),
+    )
 
 
 def twice(a, g, at):
@@ -845,7 +955,7 @@ def holds(h):
 
 
 def write(W, keys):
-    ks = [k for k in mixes(W, keys) if os.path.exists(f"{W}/ears/{k}/done") and not os.path.exists(f"{W}/made/{k}.json")]
+    ks = [k for k in mixes(W, keys) if heard(W, k) and not os.path.exists(f"{W}/made/{k}.json")]
     with ProcessPoolExecutor(max(1, os.cpu_count() // 2)) as p:
         for k, how in p.map(one, [(W, k) for k in ks]):
             print(k)
