@@ -154,6 +154,8 @@ def mix(key, heard, sheets, on, hand):
         main, mixed = Y.read(f"{Y.S}{key}/lyrics.json", {}), (Y.read(f"{Y.S}{key}/stems.json", {}).get("from") or "").startswith("Split from the DJ mix")
         clocks = [z["lines"] for z in own if his(z) > 1] + ([plain([(l["a"], l["t"]) for l in main.get("lines", []) if not l.get("h")])] if not mixed and main.get("sheets") and title(main["sheets"][0]["title"]) == name else [])
         lay = [[l for l in moved(x, T) if sung(*l[:2]) > 0.35] for T in clocks]
+        if mixed and len(rows) == 1 and main.get("sheets") and title(main["sheets"][0]["title"]) == name:  # the page's own file is this mix, so its lines are on this clock already
+            lay.append([(l["a"], l["b"], l["t"]) for l in main["lines"] if not l.get("h") and not HEAD.fullmatch(l["t"].strip()) and sung(l["a"], l["b"]) > 0.35])
         # only a clock that the lines found by ear agree with: another version's sheet has other times
         mine = [(l[0], l[2]) for l in out if l[3] == x["title"] and any(p <= l[0] <= q for y in x.get("every") or x.get("bits") or [] if y["part"] == "voice" for p, q in y["at"])]
         fit = lambda L: np.mean([any(t == u and abs(a - p) < 1.2 for a, _, t in L) for p, u in mine]) if len(mine) > 2 and x["title"] not in hand.get("trust", []) else 1
