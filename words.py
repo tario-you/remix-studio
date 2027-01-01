@@ -65,7 +65,7 @@ def plain(lines):
 def moved(x, sheet):
     """The timed lines of the original, each where the DJ's pieces of it lie in the mix: [(a, b, line)]."""
     T, out = [(s, t) for s, t in sheet if s is not None], []
-    for b in x.get("bits") or []:
+    for b in x.get("every") or x.get("bits") or []:
         if b["part"] != "voice":
             continue
         for a, z in b["at"]:
@@ -152,7 +152,7 @@ def mix(key, heard, sheets, on, hand):
         clocks = [z["lines"] for z in own if his(z) > 1] + ([[(l["a"], l["t"]) for l in main.get("lines", []) if not l.get("h")]] if not mixed and main.get("sheets") and title(main["sheets"][0]["title"]) == name else [])
         lay = [[l for l in moved(x, T) if sung(*l[:2]) > 0.35] for T in clocks]
         # only a clock that the lines found by ear agree with: another version's sheet has other times
-        mine = [(l[0], l[2]) for l in out if l[3] == x["title"] and any(p <= l[0] <= q for y in x.get("bits") or [] if y["part"] == "voice" for p, q in y["at"])]
+        mine = [(l[0], l[2]) for l in out if l[3] == x["title"] and any(p <= l[0] <= q for y in x.get("every") or x.get("bits") or [] if y["part"] == "voice" for p, q in y["at"])]
         fit = lambda L: np.mean([any(t == u and abs(a - p) < 1.2 for a, _, t in L) for p, u in mine]) if len(mine) > 2 and x["title"] not in hand.get("trust", []) else 1
         for a, b, t in max(lay, key=lambda L: (fit(L), len(L)), default=[]) if max(map(fit, lay), default=0) >= 0.5 else []:
             if clear(a, b):

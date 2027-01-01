@@ -199,7 +199,7 @@ export function madeOf(mk, s) {
     c.style.setProperty('--c', TINT[i % 8]);
     t.append(mk('b', '', x.title), mk('span', '', (x.artist || '').replaceAll('/', ', ')));
     if (when) t.append(mk('em', '', when));
-    h.append(cover(mk, x.cover, x.title), t, mk('span', 'more', x.rows.length ? `${x.rows.length} parts` : 'Not found yet'));
+    h.append(cover(mk, x.cover, x.title), t, mk('span', 'more', x.rows.length ? `${x.rows.length} part${x.rows.length > 1 ? 's' : ''}` : 'Not found yet'));
     if (x.rows.length) h.append(mk('i', 'arrow', '›'));
     h.disabled = !x.rows.length;
     h.dataset.k = `inside ${i}`;

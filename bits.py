@@ -6,7 +6,7 @@
 Lays the mix's voice over the original's at every speed and pitch, and follows the mix moment by moment at the likeliest ones:
 which second of the original is heard now, with a price on every jump, so a loop comes out as the same piece again and again. The
 speed whose path holds best wins. What is found waits in DIR; the same with --put puts it in songs/_library/orig/KEY/songs.json
-as "bits": [{from, to (seconds of the original), speed, pitch (the mix against the original), at: [[a, b] ...] (seconds of the
+as "bits" (the few worth a button) and "every" (all of them): [{from, to (seconds of the original), speed, pitch (the mix against the original), at: [[a, b] ...] (seconds of the
 mix), part, t (what is sung, from --words), sure}], which real.py passes on to the page.
 --gaps afterwards: names come from voices, so a song that plays on without its singer is missing there. Every stretch of the mix
 that no song is marked in is laid over each song of the mix at the speed and pitch its pieces were found at; where the recording
@@ -372,10 +372,10 @@ def put(k, T):
         b = got.get(f"{x['title']}|{x['artist']}")
         if b is None:
             continue
-        x.pop("bits", None)
-        x["bits"] = main_ones(b)
-        if not b:
-            del x["bits"]
+        for n in ("bits", "every"):
+            x.pop(n, None)
+        if b:
+            x["bits"], x["every"] = main_ones(b), b  # the page shows the few that count, words.py lays the lines by all of them
     json.dump(J, open(f + ".part", "w"), ensure_ascii=False, indent=1)
     os.replace(f + ".part", f)
     print(k, [len(x.get("bits", [])) for x in J], flush=True)

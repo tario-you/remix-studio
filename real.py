@@ -67,6 +67,7 @@ def medley(k, had):
     out = []
     for x in read(f"{O}{k}/songs.json") or []:
         u = x.pop("unit", None)
+        x.pop("every", None)  # all its pieces are for words.py
         d = f"{O}{k}/{u}" if u else O + k
         same = (read(d + "/card.json") or {}).get("same")
         d = O + same if isinstance(same, str) else d
