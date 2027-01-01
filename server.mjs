@@ -307,9 +307,9 @@ const mainOf = (from, songs) => songs.find((x) => from?.includes(x.title)) || so
 const inMix = (main, sec, id) => {
   for (const b of main?.bits || []) if (b.at?.length && sec >= b.from && sec < b.to) return b.at[0][0] + (sec - b.from) / (b.speed || 1);
   // else where the mix first sings the line the original has there, or the next one that the DJ kept
-  const mix = still(path.join(LIB, 'orig', id, 'mix-lyrics.json'), [], (x) => x.lines || []),
-    next = still(path.join(dir(id), 'lyrics.json'), [], (x) => x.lines || []).filter((l) => l.b > sec && l.t.length > 3);
-  for (const l of next.slice(0, 8)) for (const m of mix) if (m.t === l.t) return m.a;
+  const { lines: mix = [] } = still(path.join(LIB, 'orig', id, 'mix-lyrics.json'), {}),
+    { lines = [] } = still(path.join(dir(id), 'lyrics.json'), {});
+  for (const l of lines.filter((l) => l.b > sec && l.t.length > 3).slice(0, 8)) for (const m of mix) if (m.t === l.t) return m.a;
   return [...(main?.at || [])].sort((a, b) => b[1] - b[0] - (a[1] - a[0]))[0]?.[0] ?? 0;
 };
 const parts = (id) => {
