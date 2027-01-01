@@ -133,7 +133,7 @@ def cut(a):
         kind, y = what(x), low[x["id"]]
         n = f"{kind}-{x['id']}"
         if kind == "drums":
-            keep(f"{o}/{n}-full.flac", full[x["id"]], 44100, glob.glob(f"{o}/{n}-*.flac"))
+            keep(f"{o}/{n}-full.flac", full[x["id"]], 44100, glob.glob(f"{o}/{n}-*"))
         runs = [0] if kind == "drums" else [r for r, on in ((0, (~half).mean() > 0.02), (1, half.mean() > 0.02)) if on]
         for r in {0, *runs}:
             keep(f"{o}/{n}-{r}.wav", soxr.resample(y, SR, SR * 2 ** (0.5 / 12)) if r else y, SR, glob.glob(f"{o}/{n}-{r}-*") + ([] if r else glob.glob(f"{o}/{n}-f0.npy")))
@@ -527,24 +527,39 @@ def graded(a):
 
 BANDS = ((30, 120), (120, 300), (300, 1000), (1000, 3000), (3000, 7000), (7000, 16000))
 GM = {**dict.fromkeys((35, 36), "kick"), **dict.fromkeys((37, 38, 40), "snare"), 39: "clap", **dict.fromkeys((42, 44, 46), "hat")}
-DROW = 200  # rows a second
 
 
-def strikes(d, n):
-    """every moment something is hit, and what the sound is like there"""
+def levels(d, n):
+    """how loud a drum track is, 200 times a second: in six ranges of pitch, as a whole, and its kick, snare, cymbals and toms, in dB"""
     from scipy import signal
 
+    f = f"{d}/{n}-levels.npy"
+    if os.path.exists(f):
+        return np.load(f).astype("f8")
+
     def env(x):
-        Z = np.abs(signal.stft(x, 44100, "hann", 882, 882 - 44100 // DROW if 44100 % DROW == 0 else 882 - 220, 2048)[2]).T ** 2
+        Z = np.abs(signal.stft(x, 44100, "hann", 882, 882 - 220, 2048)[2]).T ** 2
         f = np.fft.rfftfreq(2048, 1 / 44100)
         return 10 * np.log10(np.stack([Z[:, (f >= a) & (f < b)].sum(1) for a, b in BANDS] + [Z.sum(1)], 1) + 1e-9)
 
-    hop = 220 / 44100
     full = env(sf.read(f"{d}/{n}-full.flac", dtype="f4")[0])
-    part = [env(sf.read(f"{d}/{n}-{q}.flac", dtype="f4")[0])[:, -1] for q in ("kick", "snare", "cymbals", "toms")]
-    M = np.column_stack([full] + part)
+    M = np.column_stack([full] + [env(sf.read(f"{d}/{n}-{q}.flac", dtype="f4")[0])[:, -1] for q in ("kick", "snare", "cymbals", "toms")])
+    with open(f"{f}.{os.getpid()}", "wb") as o:
+        np.save(o, M.astype("f4"))
+    os.replace(f"{f}.{os.getpid()}", f)
+    return M
+
+
+def strikes(d, n):
+    """every moment something is hit, and what the sound is like there. How loud is loud, all drum tracks of a mix say together: in one that has no
+    kick, what is left of it there is faint"""
+    from scipy import signal
+
+    hop = 220 / 44100
+    M = levels(d, n)
     T = len(M)
-    top = np.percentile(M[M[:, 6] > M[:, 6].max() - 60], 97, axis=0)  # of what is not silence
+    every = [levels(d, q) for q, m in read(d + "/meta.json").items() if m["kind"] == "drums"]
+    top = np.max([np.percentile(x[x[:, 6] > x[:, 6].max() - 60], 97, axis=0) for x in every], 0)  # of what is not silence, in the loudest
     was = np.array([np.pad(M, ((w, 0), (0, 0)), mode="edge")[:T] for w in (4, 6, 8)]).mean(0)
     now = np.maximum(M, np.pad(M, ((0, 2), (0, 0)), mode="edge")[2:])
     rise = np.clip(now - was, 0, 40) * (now > top - 36)
