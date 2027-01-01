@@ -13,6 +13,9 @@ const VOICE = '#f0b35a',
   },
   bytes = (s) => Uint8Array.from(atob(s || ''), (c) => c.charCodeAt(0)),
   top = (p) => p.reduce((a, b) => Math.max(a, b), 0);
+// where a little bit is from, or how fast a beat is
+const from = (x) => [x?.from?.title, x?.from?.artist, x?.bpm && `${Math.round(x.bpm)} beats a minute`].filter(Boolean).join(', ');
+
 // what the server says of the tracks, and what is known of the songs and little bits in it, as rows and lines
 export function model(d, { songs = [], little = [] }) {
   const raw = d.tracks.map((x) => ({ ...x, peaks: bytes(x.peaks) })),
@@ -34,7 +37,7 @@ export function model(d, { songs = [], little = [] }) {
     // a shout without an audio track of its own yet is still in the voice, and is taken out of it here
     for (const x of little.filter((x) => x.voice && !(d.cut && raw.some((r) => r.id === x.id.split(':')[1])))) {
         paint(x.id, inside(x.at));
-        rows.push({ id: x.id, kind: 'shout', t: x.t, says: [x.from?.title, x.from?.artist].filter(Boolean).join(', '), color: COLOR.shout, at: inside(x.at), src: voice });
+        rows.push({ id: x.id, kind: 'shout', t: x.t, says: from(x), color: COLOR.shout, at: inside(x.at), src: voice });
       }
   }
   const parts = []; // [from, to, whose], end to end
@@ -56,7 +59,7 @@ export function model(d, { songs = [], little = [] }) {
       id: x.id,
       kind: x.kind,
       t: left ? 'Other singing' : known?.t || x.t || plain?.name,
-      says: [known?.from?.title, known?.from?.artist].filter(Boolean).join(', ') || (left ? '' : plain?.says) || '',
+      says: from(known) || (left ? '' : plain?.says) || '',
       color: x === voice ? '#e0705f' : plain?.color || COLOR[x.kind],
       at: x.at && x.kind !== 'rest' && !left ? inside(x.at) : null,
       peaks: x === voice ? x.peaks.map((v, i) => (who[cells[Math.min(cells.length - 1, i * (100 / d.fine))]] === x.id ? v : 0)) : x.peaks,
@@ -67,7 +70,7 @@ export function model(d, { songs = [], little = [] }) {
   // cut out of the mix, but not yet apart from it: to hear alone only
   for (const x of little)
     if (!rows.some((r) => r.id === x.id || (d.cut && r.id === x.id.split(':')[1])))
-      rows.push({ id: x.id, kind: x.voice ? 'shout' : 'effect', t: x.t, says: [x.from?.title, x.from?.artist].filter(Boolean).join(', '), color: x.voice ? COLOR.shout : COLOR.effect, at: inside(x.at), clip: x.file, notes: d.notes[x.id.split(':')[1]] });
+      rows.push({ id: x.id, kind: x.voice ? 'shout' : 'effect', t: x.t, says: from(x), color: x.voice ? COLOR.shout : COLOR.effect, at: inside(x.at), clip: x.file, notes: d.notes[x.id.split(':')[1]] });
   const show = rows
     .filter((r) => r.clip || top(r.peaks) > (r.spare ? 5 : 0)) // what is left over counts only when it can be heard
     .map((r, i) => ({ ...r, top: Math.max(8, r.peaks ? top(r.peaks) : 0), i }))
