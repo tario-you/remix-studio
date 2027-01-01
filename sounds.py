@@ -13,7 +13,7 @@ find DIR   the sounds (DIR/out/KEY): little-sounds.json, [{id, t: its name, at: 
            each sound cut out, little/ID.flac. DIR/heard.json, if it is there, names odd sounds heard once, like a coin: {KEY: [{t, at:
            [from, to], layer, sure}]}; find looks for every other place where that very recording plays, or takes those of "also", for one that
            comes back changed. "lo" is the lowest pitch to keep in the cut
-put DIR    what was found into songs/, the json last
+put DIR    what was found into songs/, the json last. Only what was cut from the file that plays, the one songs/_library/src/KEY.json names
 A mix repeats itself every bar. What comes back at the same place of the bars around is the beat; what does not is a little sound. Its shape
 names it: hiss that grows into a hit is a riser, hiss that starts on a hit, bright, and dies away is a crash."""
 
@@ -51,9 +51,18 @@ def pack(W, keys):
     for d in ("mixes", "bands", "low"):
         os.makedirs(f"{W}/{d}", exist_ok=True)
     ff = lambda f, *a: os.path.exists(f) or subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-threads", "1", *a, "-sample_fmt", "s16", f], check=True)
-    jobs = []
+    jobs, files = [], read(f"{W}/files.json", {})
     for k in keys or sorted(k for k in os.listdir(O) if os.path.exists(f"{O}{k}/songs.json")):
-        ff(f"{W}/mixes/{k}.flac", "-i", f"{S}_library/src/{read(f'{S}_library/src/{k}.json')['file']}", "-map", "0:a:0", "-ar", "44100", "-ac", "2")
+        now = read(f"{S}_library/src/{k}.json")["file"]  # the one that plays: there can be another download of the same name beside it
+        if files.get(k) != now:
+            for f in (f"{W}/mixes/{k}.flac", f"{W}/parts/{k}/done"):
+                if os.path.exists(f):
+                    os.remove(f)  # of another recording, or nobody knows of which
+            if os.path.exists(W + "/band.json"):
+                write(W + "/band.json", [r for r in read(W + "/band.json") if r["k"] != k])
+        ff(f"{W}/mixes/{k}.flac", "-i", f"{S}_library/src/{now}", "-map", "0:a:0", "-ar", "44100", "-ac", "2")
+        files[k] = now
+        write(f"{W}/files.json", files)
         for i, x in enumerate(read(f"{O}{k}/songs.json")):
             d = f"{O}{k}/{x['unit']}" if x.get("unit") else O + k
             c = read(d + "/card.json", {})
@@ -75,28 +84,35 @@ def pack(W, keys):
 FINE = {"pluck": ["banjo", "harp", "mandolin", "dobro", "ukulele", "sitar", "harpsichord"], "piano": ["piano"], "guitar": ["guitar"], "brass": ["brass"], "wind": ["wind", "flute"], "bells": ["bells", "glockenspiel", "marimba"]}
 
 
-def split(W, keys):
+def nets(W):
+    """what runs the splitting models: the function that splits, and the one that loads a model of W/ck"""
     from unittest.mock import MagicMock
 
     for n in ("torchaudio", "torchaudio.transforms", "torchaudio.functional", "openunmix", "openunmix.filtering"):
         sys.modules.setdefault(n, MagicMock())  # demucs only names them
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
-    W = os.path.abspath(W)
     sys.path.insert(0, W + "/msst")
     os.chdir(W + "/msst")
     import torch
-    from demucs.apply import apply_model
-    from demucs.pretrained import get_model
     from utils.model_utils import demix
     from utils.settings import get_model_from_config
 
     def net(name, kind, overlap):
         m, c = get_model_from_config(kind, f"{W}/ck/{name}.yaml")
-        w = torch.load(f"{W}/ck/{name}.ckpt", map_location="cpu", weights_only=False)
+        w = torch.load(f"{W}/ck/{name}.ckpt", map_location="cpu", weights_only=True)
         m.load_state_dict(w.get("state_dict", w.get("state", w)))
         with c.ignore_type():
             c.inference.num_overlap = overlap
         return m.cuda().eval(), c
+
+    return demix, net
+
+
+def split(W, keys):
+    demix, net = nets(W)
+    import torch
+    from demucs.apply import apply_model
+    from demucs.pretrained import get_model
 
     (V, Vc), (G, Gc), D = net("voice", "mel_band_roformer", 2), net("mega", "bs_roformer", 1.25), get_model("htdemucs_ft").cuda().eval()
     q = queue.Queue(60)
@@ -173,6 +189,9 @@ def put(W, keys):
     for k in keys or sorted(os.listdir(W + "/out")):
         d, r = f"{S}{k}/little/", read(f"{W}/out/{k}/little-sounds.json")
         if not r:
+            continue
+        if read(f"{W}/files.json", {}).get(k) != read(f"{S}_library/src/{k}.json")["file"]:
+            print(k, "left alone: not cut from the file that plays. Run pack again")
             continue
         os.makedirs(d, exist_ok=True)
         for x in r:
@@ -517,10 +536,17 @@ class Mix:
         for i in range(1, n - 1):  # one odd bar between two alike
             if key[i - 1] == key[i + 1]:
                 key[i] = key[i - 1]
-        out = []
-        for c in sorted({k for k in key if k}):
-            r = [dict(kind="tune", how=c[1], a=g[i][0], b=g[j - 1][1], loud=float(loud[g[i][0] : g[j - 1][1]].mean())) for i, j in spans(np.array([k == c for k in key])) if j - i >= 2]
-            out += [r] if r else []
+        own, out = [None] * n, []
+        for c in {k for k in key if k}:
+            for i, j in spans(np.array([k == c for k in key])):
+                if j - i >= 2:
+                    own[i:j] = [c] * (j - i)
+        mid = {c: X[[o == c for o in own]].mean(0) for c in sorted(set(filter(None, own)))}
+        for i in range(n):  # a bar like no other goes with the tune most like it, so that no music is left without a name
+            if mid and key[i] and not own[i]:
+                own[i] = min(mid, key=lambda c: ((X[i] - mid[c]) ** 2).mean())
+        for c in mid:
+            out.append([dict(kind="tune", how=c[1], a=g[i][0], b=g[j - 1][1], loud=float(loud[g[i][0] : g[j - 1][1]].mean())) for i, j in spans(np.array([o == c for o in own]))])
         return out
 
 
