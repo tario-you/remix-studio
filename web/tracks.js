@@ -31,10 +31,35 @@ export function model(d, { songs = [], little = [] }) {
       for (const [a, b] of at) cells.fill(n, Math.round(a * 100), Math.round(b * 100));
     },
     rows = [];
+  // where a voice can be heard: a breath between two lines is no gap
+  const heard = (peaks) => {
+    const at = [];
+    peaks.forEach((v, i) => {
+      if (v < 3) return;
+      const a = i / d.fine,
+        last = at.at(-1);
+      if (last && a - last[1] < 1) last[1] = a + 1 / d.fine;
+      else at.push([a, a + 1 / d.fine]);
+    });
+    return inside(at.filter(([a, b]) => b - a > 0.1));
+  };
   const inside = (at) => (at || []).map(([a, b]) => [Math.max(0, a), Math.min(b, d.dur)]).filter(([a, b]) => b > a);
   if (voice) {
     const mine = songs.map((x, i) => ({ x, i, at: inside(x.at) })).filter(({ x, at }) => at.length && !(x.bits?.length && x.bits.every((b) => b.part === 'music')));
     for (const { i, at } of [...mine].reverse()) paint(`song:${i}`, at);
+    // where one song is laid over another, the voice is the one whose words are sung
+    const on = (i, t) => mine.some((m) => m.i === i && m.at.some(([a, b]) => t >= a && t < b)),
+      sung = d.lines
+        .filter((l) => l.song && !l.shout)
+        .map((l) => ({ a: l.a, b: l.b, i: (mine.find(({ x, i }) => x.title === l.song && on(i, (l.a + l.b) / 2)) || mine.find(({ x }) => x.title === l.song))?.i }))
+        .filter((l) => l.i != null)
+        .sort((p, q) => p.a - q.a);
+    sung.forEach((l, k) => {
+      const from = k ? Math.min(l.a, (sung[k - 1].b + l.a) / 2) : l.a,
+        to = sung[k + 1] ? Math.max(l.b, (l.b + sung[k + 1].a) / 2) : l.b,
+        n = who.indexOf(`song:${l.i}`);
+      for (let c = Math.round(from * 100); c < to * 100 && c < cells.length; c++) if ((c >= l.a * 100 && c < l.b * 100) || on(l.i, c / 100)) cells[c] = n;
+    });
     for (const { x, i, at } of mine)
       rows.push({ id: `song:${i}`, kind: 'voice', t: x.title, says: `${(x.artist || '').replaceAll('/', ', ')} · voice`, color: TINT[i % 8], at, src: voice });
     // a shout without an audio track of its own yet is still in the voice, and is taken out of it here
@@ -54,20 +79,22 @@ export function model(d, { songs = [], little = [] }) {
   for (const r of rows) {
     r.peaks = r.src.peaks.map((v, i) => (who[cells[Math.min(cells.length - 1, i * (100 / d.fine))]] === r.id ? v : 0));
     r.notes = sings(r.id);
+    if (r.kind === 'voice') r.at = heard(r.peaks);
     delete r.src;
   }
   for (const x of raw) {
     const known = d.cut ? bit(x.id) : null,
       plain = d.cut || x.id === 'mix' ? null : layer(x.id),
-      left = x === voice && rows.some((r) => r.kind === 'voice');
+      left = x === voice && rows.some((r) => r.kind === 'voice'),
+      own = x === voice ? x.peaks.map((v, i) => (who[cells[Math.min(cells.length - 1, i * (100 / d.fine))]] === x.id ? v : 0)) : x.peaks;
     rows.push({
       id: x.id,
       kind: x.kind,
       t: left ? 'Other singing' : known?.t || x.t || plain?.name,
       says: from(known) || (left ? '' : plain?.says) || '',
       color: x === voice ? '#e0705f' : plain?.color || COLOR[x.kind],
-      at: x.at && x.kind !== 'rest' && !left ? inside(x.at) : null,
-      peaks: x === voice ? x.peaks.map((v, i) => (who[cells[Math.min(cells.length - 1, i * (100 / d.fine))]] === x.id ? v : 0)) : x.peaks,
+      at: x === voice && d.cut ? heard(own) : x.at && x.kind !== 'rest' ? inside(x.at) : null,
+      peaks: own,
       notes: x === voice ? sings(x.id) : d.notes[x.id],
       spare: left || x.kind === 'rest',
     });
@@ -77,7 +104,7 @@ export function model(d, { songs = [], little = [] }) {
     if (!rows.some((r) => r.id === x.id || (d.cut && r.id === x.id.split(':')[1])))
       rows.push({ id: x.id, kind: x.voice ? 'shout' : 'effect', t: x.t, says: from(x), color: x.voice ? COLOR.shout : COLOR.effect, at: inside(x.at), clip: x.file, notes: d.notes[x.id.split(':')[1]] });
   const show = rows
-    .filter((r) => r.clip || top(r.peaks) > (r.spare ? 5 : 0)) // what is left over counts only when it can be heard
+    .filter((r) => r.clip || (r.kind === 'voice' && r.at ? r.at.length : top(r.peaks) > (r.spare ? 5 : 0))) // what is left over counts only when it can be heard
     .map((r, i) => ({ ...r, top: Math.max(8, r.peaks ? top(r.peaks) : 0), i }))
     .sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || a.i - b.i);
   const colour = (l) => {
