@@ -66,7 +66,10 @@ def split(W, keys):
     demix, net = L.nets(W)
     import torch
 
-    (V, Vc), (G, Gc), D = net("voice", "mel_band_roformer", 2), net("sw", "bs_roformer", 2), None
+    (V, Vc), D = net("voice", "mel_band_roformer", 2), None
+    sw = os.path.exists(W + "/ck/sw.ckpt") and os.path.getsize(W + "/ck/sw.ckpt") > 1e6  # its page can be closed; demucs then does its part
+    if sw:
+        G, Gc = net("sw", "bs_roformer", 2)
     n, h, win = 4096, 1024, torch.hann_window(4096).cuda()
     st = lambda x: torch.stft(torch.as_tensor(x, dtype=torch.float32).cuda(), n, h, window=win, return_complex=True)
     back = lambda Z, x: torch.istft(Z, n, h, window=win, length=x.shape[1]).cpu().numpy()
@@ -81,7 +84,17 @@ def split(W, keys):
         with torch.inference_mode(), torch.autocast("cuda", dtype=torch.float16):
             v = like(sound(had("voice")).T) if os.path.exists(had("voice")) else demix(Vc, V, x, "cuda", "mel_band_roformer")["vocals"]
             m = x - v
-            g = {q: np.nan_to_num(y) for q, y in demix(Gc, G, m, "cuda", "bs_roformer").items()}
+            g = {q: np.nan_to_num(y) for q, y in demix(Gc, G, m, "cuda", "bs_roformer").items()} if sw else None
+        if not sw:
+            from demucs.apply import apply_model
+            from demucs.pretrained import get_model
+
+            D = D or get_model("htdemucs_ft").cuda().eval()
+            with torch.inference_mode():
+                r = torch.tensor(m).cuda()
+                e = r.std() + 1e-8
+                g = {q: z.cpu().numpy() for q, z in zip(D.sources, apply_model(D, (r / e)[None], device="cuda", shifts=0, overlap=0.25)[0] * e)}
+            g |= {"guitar": g.pop("vocals"), "piano": 0}  # what it takes for a voice in music that has none is a tune
         y = {"drums": g["drums"], "bass": g["bass"], "other": g["other"] + g["guitar"] + g["piano"], "voice": v}
         with torch.inference_mode():
             lost = st(m - y["drums"] - y["bass"] - y["other"])  # what was dropped goes to each layer by how loud it is at that pitch and moment

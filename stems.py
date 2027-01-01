@@ -18,6 +18,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("VECLIB_MAXIMUM_THREADS", "1")
+import bits
 import numpy as np
 from scipy import signal
 from subtract import SPLIT, band, check, db, line_up, load, phase, stft, tone, voice
@@ -134,7 +135,8 @@ def judge(d):
         good, proof = [e for e in have if e["listed"] and e["theirs"]][:1], f"under the singer's name in the shop's list and as long, but not the recording in {job['sample']['by']}'s sample" if ref is not None else ""
     # sung again by the same singer, perhaps, with an instrumental of its own; a fan's upload may be a cover sung over the same band,
     # which cancels just as well and gives somebody else's voice
-    others = [e for e in have if e not in good and e.get("own")]
+    # and the singer may have another song of the same title
+    others = [e for e in have if e not in good and e.get("own") and (not good or bits.same_song(good[0]["low"][:, 0], e["low"][:, 0]))]
     # the cleanest copy: closest to the label's sample, then the one with more in it
     good.sort(key=lambda e: (e["codec"] in LOSSLESS and e["top_hz"] >= 19000, min(-e["match_db"], 24) + min(e["top_hz"], 20000) / 2000 + min(e["kbps"], 320) / 80 + 1.5 * e["official"]), reverse=True)
     if good:
