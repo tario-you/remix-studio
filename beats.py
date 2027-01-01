@@ -2,13 +2,14 @@
 # requires-python = ">=3.10"
 # dependencies = ["numpy", "scipy", "soundfile"]
 # ///
-"""beats.py STEP DIR [KEY ...]  -> every beat, beat change, drum fill and silence of a mix, and proof that none is missing from the page.
+"""beats.py STEP DIR [KEY ...]  -> every beat, beat change, drum fill and silence of a mix, and proof that no drums are missing from the page.
 find DIR   the drums of each mix as a score (DIR/beats/KEY.json): one grid follows the kicks through the whole mix, each sixteenth is a kick, a
            clap, a hat or nothing, and a new section starts where the drums change their sound, their tempo or stop. Two sections with the same
            letter sound alike. Also where the whole mix, and where only its music, falls silent. A first draft of the rows: over a steady kick it
            holds, over soft or broken drums read it beside the sound
-check DIR  the rows of songs/_library/orig/KEY/little-sounds.json against the layers: seconds no beat, fill or quiet row covers, loud drums where
-           a row says there are none, and silences without a row. Nothing printed under a mix means every moment of it has its row
+check DIR  the rows of songs/_library/orig/KEY/little-sounds.json against the layers: where the drums play and no row has them, and where the music
+           stops in the middle of a beat row. Where nothing plays there is no row: the gap between two rows shows it. Nothing printed under
+           a mix means no drum of it is missing
 DIR/parts/KEY holds drums.flac, music.flac and voice.flac, as tracks.py split leaves them. 1 to 5 s for each mix."""
 
 import json, os, re, sys
@@ -24,7 +25,6 @@ N = 1024
 BANDS = ((30, 120), (120, 500), (500, 2000), (2000, 6000), (7000, 16000))
 BEAT = {"Beat", "Kick and claps", "Kick and hats", "Kick only", "Half-time beat", "Broken beat", "Claps and hats", "Claps only", "Hats only", "Soft beat", "Tick", "Finger snaps", "Bounce beat, no kick"}
 FILL = {"Drum fill", "Snare roll", "Drum roll", "Clap roll", "Kick roll", "Hat roll", "Drum break", "Bass roll", "Hit", "Low hit", "Boom", "Big boom", "Echoing clap"}
-QUIET = {"No drums", "Silence", "Music stops"}
 name = lambda t: t.rstrip("0123456789").strip()
 loud = lambda E: 10 * np.log10((10 ** (E / 10)).sum(1) + 1e-9)
 top, low = ndimage.maximum_filter1d, ndimage.minimum_filter1d
@@ -183,21 +183,19 @@ def check(W, k):
     D, M, V = map(loud, layers(W, k))
     A, n, out = loud(np.stack([M, V], 1)), len(D), []
     on, hard, still = np.zeros(n, int), np.percentile(D, 95), np.percentile(A, 90) - 45
+    plays = lambda r: 2 if r.get("how") == "drums" or name(r["t"]) in BEAT else 1 if r.get("how") or name(r["t"]) in FILL else 0
     for r in rows:
-        t = name(r["t"])
-        for a, b in r["at"]:
-            on[int(a * 100) : int(b * 100)] |= 1 if t in BEAT else 2 if t in FILL else 4 if t in QUIET else 0
+        for a, b in r["at"] if plays(r) else []:
+            on[int(a * 100) : int(b * 100)] |= plays(r)
     for a, b in spans(on == 0, 35):
-        out.append((a, b, f"no row for the drums, which reach {D[a:b].max() - hard:+.0f} dB"))
-    for r in rows:
-        for a, b in (r["at"] if name(r["t"]) == "No drums" else []):
-            x = D[int(a * 100) + 25 : int(b * 100)]  # the last hit before it may ring on
-            c = sum(x[i : i + 8].max() > hard - 9 for i in range(0, len(x), 8))
-            if c > max(1, b - a):
-                out.append((a * 100, b * 100, f'"{r["t"]}" has {c} loud hits'))
-    for e, least, w in ((A, 12, "silent"), (M, 12, "the music stops")):
-        out += [(a, b, w + ", no row says so") for a, b in spans(e < still, least) if 20 < a and b < n - 20 and not (on[a:b] & 4).any()]
-    return "\n".join([f"{k} {n / 100:.1f} s, {sum(name(r['t']) in BEAT | FILL | QUIET for r in rows)} drum and quiet rows"] + [f"   {a / 100:.2f}-{b / 100:.2f} {t}" for a, b, t in sorted(out)])
+        x = D[a + 25 : b]  # the last hit before it may ring on
+        c = sum(x[i : i + 8].max() > hard - 9 for i in range(0, len(x), 8))
+        if c > max(1, (b - a) / 100):
+            out.append((a, b, f"{c} loud drum hits and no row"))
+    for a, b in spans(M < still, 20):  # a voice may go on
+        if 20 < a and b < n - 20 and (on[a:b] & 2).all():
+            out.append((a, b, "the music stops in the middle of a beat row"))
+    return "\n".join([f"{k} {n / 100:.1f} s, {sum(plays(r) > 0 for r in rows)} rows of drums and effects"] + [f"   {a / 100:.2f}-{b / 100:.2f} {t}" for a, b, t in sorted(out)])
 
 
 if __name__ == "__main__":

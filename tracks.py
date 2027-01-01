@@ -490,6 +490,10 @@ def shared(W, k, s):
                 got[x["id"]] += s.left[q] * (y / tot)[:, None]
             s.left[q] -= s.left[q] * np.minimum(sum(g), 1)[:, None]
     mix = sum(power(y) for y in s.all.values())
+    for q in LAYERS[:3]:
+        for i, a, b, y in crumbs(s.left[q], q, snd, mix * 10**-3.5):
+            got[i][a:b] += y
+            s.left[q][a:b] -= y
     for q, i, t, kind in (("drums", "rest-drums", "Other drums", "drums"), ("bass", "rest-bass", "Other bass", "bass"), ("other", "rest-music", "Other music", "tune")):
         y = s.left[q]  # where no row has this layer, most of all where a whole song plays on under the DJ
         at = heard(y, mix * 10**-3.5, 60, 4, 0.05, 0.1)
@@ -508,6 +512,18 @@ def shared(W, k, s):
     if at and power(sung) > mix * 10**-4.5:
         got["voice"], row["voice"] = sung * gate(at, n, 0.03, 0.06)[:, None], dict(id="voice", t="Singing", kind="voice", at=at)
     return got, row
+
+
+def crumbs(y, q, r, least):
+    """a hit or a note left over at the seam of two rows goes with the row beside it, best one of its own layer; a longer stretch is no crumb"""
+    r = [(x, {"hits": "drums"}.get(x["how"], x["how"])) for x in r if x["how"] in (*LAYERS[:3], "hits")]
+    far = lambda x, a, b: min(max(0, c - b, a - d) for c, d in x[0]["at"]) + 0.25 * (x[1] != q)
+    for a, b in heard(y, least, 10, 1, 0.03, 0.08):
+        b += 0.03 * (b * SR > len(y) - 0.02 * SR)  # up to the very end of the file
+        x = min(r, key=lambda x: far(x, a, b), default=None)
+        if x and b - a < 1.3 and far(x, a, b) < 0.5:
+            i, j = max(0, int((a - 0.02) * SR)), min(len(y), int((b + 0.02) * SR))
+            yield x[0]["id"], i, j, y[i:j] * gate([[a - i / SR, b - i / SR]], j - i, 0.02, 0.02)[:, None]
 
 
 def instruments(W, k, s, r, got):
@@ -553,6 +569,10 @@ def make(W, k):
     # as the numbers a file holds; the difference to the DJ's file is the last track
     z = {i: np.clip(np.round(y * 32768), -32768, 32767).astype("i4") for i, y in got.items()}
     rest = x - sum(z.values())
+    for i, a, b, y in crumbs(rest.astype("f4") / 32768, "", rows(W, k)[0], power(x / 32768) * 10**-3.5):
+        y = np.clip(z[i][a:b] + np.round(y * 32768).astype("i4"), -32768, 32767) - z[i][a:b]
+        z[i][a:b] += y
+        rest[a:b] -= y
     for i in sorted(z, key=lambda i: -power(z[i])):  # too loud for a file: the loudest tracks take that back
         over = np.where(rest > 32767, rest - 32767, np.where(rest < -32768, rest + 32768, 0))
         if not over.any():
