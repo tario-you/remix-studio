@@ -1029,7 +1029,7 @@ def write(W, keys):
 def put(W, keys):
     for k in keys or sorted(f[:-5] for f in os.listdir(W + "/out") if f.endswith(".json") and not f.endswith("-check.json")):
         x = read(f"{W}/out/{k}.json")
-        ids = {r["id"] for r in read(f"{S}_library/orig/{k}/little-sounds.json")} | {"voice"}
+        ids = {r["id"] for r in read(f"{S}_library/orig/{k}/tracks.json")["tracks"]} | {"voice"}
         assert set(x) <= ids, k
         write_json(f"{S}_library/orig/{k}/track-notes.json", x)
         print(k, {i: len(v.get("notes", v.get("hits"))) for i, v in x.items()})
