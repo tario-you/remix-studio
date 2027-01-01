@@ -24,23 +24,8 @@ import numpy as np, soundfile as sf
 
 S = os.path.join(os.path.dirname(os.path.abspath(__file__)), "songs/")
 SR, HOP = 22050, 256  # what the models hear, and a row every 12 ms
-TUNED = (
-    "Lead melody",
-    "Synth chords",
-    "Synth chord",
-    "Synth swell",
-    "Plucked melody",
-    "Bright synth riff",
-    "Melody",
-    "Music loop",
-    "Piano",
-    "Guitar",
-    "Bells",
-    "Flute",
-    "Horn",
-    "Brass",
-)
-HITS = ("Beat", "Drum fill", "Drum roll")
+TUNED = "Lead melody|Synth chords?|Synth swell|Plucked melody|Bright synth riff|Melody|Music loop|Piano|Guitar|Bells|Flute|Horn|Brass"
+HITS = "Beat|Drum fill|Drum roll"
 KINDS = ("kick", "snare", "clap", "hat", "other")
 GOOD = 0.9  # of ten notes written down nine have to be right
 HELD, ALONE, BRIDGE = 0.8, (0.95, 0.8), 5  # how sure it has to be that a pitch sounds: to make a note longer, and to start one (a tune, a bass)
@@ -53,19 +38,13 @@ def write_json(f, x):
 
 
 def what(x):
-    t = re.sub(r"[ \d]+$", "", x["t"])
-    kind = None if t.startswith("Other ") else x.get("kind")
-    return (
-        "voice"
-        if x["id"] == "voice"
-        else "bass"
-        if t == "Bass line" or kind == "bass"
-        else "drums"
-        if t in HITS or re.search(r": (drums|beat)$", t)
-        else "tune"
-        if t in TUNED or kind == "tune"
-        else None
-    )
+    """how a track is read: a row of any other name goes by its kind, but for a single hit and for what is left over"""
+    t, kind = re.sub(r"[ \d]+$", "", x["t"]), x.get("kind")
+    if x["id"] == "voice":
+        return "voice"
+    for way, names in (("bass", "Bass line"), ("drums", HITS), ("tune", TUNED)):
+        if re.fullmatch(names, t) or (kind == way and not re.search("^Other |(hit|Hit|boom|Boom)$", t)):
+            return way
 
 
 def mixes(W, keys):
